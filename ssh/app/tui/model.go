@@ -2,49 +2,137 @@
 package tui
 
 import (
-	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-// Model is the root Bubble Tea model served to each SSH session.
-type Model struct {
+// screenID names a screen the root model can show.
+type screenID int
+
+const (
+	screenMenu screenID = iota
+	screenCreate
+	screenJoin
+)
+
+// screen is one page of the TUI. The root model owns the current screen and
+// forwards messages to it.
+type screen interface {
+	Init() tea.Cmd
+	Update(tea.Msg) (screen, tea.Cmd)
+	// View renders the screen body. The root model adds the title.
+	View() string
+}
+
+// navigateMsg asks the root model to switch to another screen.
+type navigateMsg struct{ to screenID }
+
+// navigate returns a command that switches to the given screen.
+func navigate(to screenID) tea.Cmd {
+	return func() tea.Msg { return navigateMsg{to: to} }
+}
+
+// session is state shared by every screen in one SSH session. Screens hold a
+// pointer to it; only the root model's Update changes it, and Bubble Tea runs
+// Update and View on one goroutine, so no locking is needed.
+type session struct {
 	user   string
+	styles Styles
 	width  int
 	height int
 }
 
+// Model is the root Bubble Tea model served to each SSH session. It tracks
+// the terminal, routes messages to the current screen, and switches screens.
+type Model struct {
+	sess    *session
+	current screen
+}
+
 // New returns the root model for a session belonging to user.
 func New(user string) Model {
-	return Model{user: user}
+	sess := &session{
+		user: user,
+		// Assume a dark background until the terminal tells us otherwise.
+		styles: NewStyles(true),
+	}
+	return Model{sess: sess, current: newMenu(sess)}
 }
 
 // Init implements tea.Model.
 func (m Model) Init() tea.Cmd {
-	return nil
+	return tea.Batch(tea.RequestBackgroundColor, m.current.Init())
 }
 
 // Update implements tea.Model.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
+		m.sess.width, m.sess.height = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		m.sess.styles = NewStyles(msg.IsDark())
 	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "q", "ctrl+c", "esc":
+		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
+	case navigateMsg:
+		m.current = m.screenFor(msg.to)
+		return m, m.current.Init()
 	}
-	return m, nil
+
+	var cmd tea.Cmd
+	m.current, cmd = m.current.Update(msg)
+	return m, cmd
+}
+
+// screenFor builds a fresh screen for id.
+func (m Model) screenFor(id screenID) screen {
+	switch id {
+	case screenCreate:
+		return newPlaceholder(m.sess, "Start a run")
+	case screenJoin:
+		return newPlaceholder(m.sess, "Join a run")
+	default:
+		return newMenu(m.sess)
+	}
 }
 
 // View implements tea.Model.
 func (m Model) View() tea.View {
-	s := fmt.Sprintf(
-		"Welcome to Grub Run, %s!\n\nYour terminal is %dx%d.\n\nPress q to quit.\n",
-		m.user, m.width, m.height,
-	)
-	v := tea.NewView(s)
+	st := m.sess.styles
+	var b strings.Builder
+	b.WriteString(st.Title.Render("Grub Run"))
+	b.WriteString("\n\n")
+	b.WriteString(m.current.View())
+
+	v := tea.NewView(st.App.Render(b.String()))
 	v.AltScreen = true
 	return v
+}
+
+// placeholder stands in for a screen that isn't built yet.
+type placeholder struct {
+	sess  *session
+	title string
+}
+
+func newPlaceholder(sess *session, title string) placeholder {
+	return placeholder{sess: sess, title: title}
+}
+
+func (p placeholder) Init() tea.Cmd { return nil }
+
+func (p placeholder) Update(msg tea.Msg) (screen, tea.Cmd) {
+	if k, ok := msg.(tea.KeyPressMsg); ok && (k.String() == "esc" || k.String() == "q") {
+		return p, navigate(screenMenu)
+	}
+	return p, nil
+}
+
+func (p placeholder) View() string {
+	st := p.sess.styles
+	return st.Heading.Render(p.title) + "\n\n" +
+		st.Muted.Render("Coming soon.") + "\n\n" +
+		st.Help.Render("esc back")
 }
