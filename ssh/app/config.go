@@ -22,6 +22,15 @@ type Config struct {
 	HostKeyPath string
 	// APIURL is the base URL of the grubrun backend (HTTP and WebSocket).
 	APIURL string
+
+	// PublicSSHAddr is the host:port people use to reach this SSH server,
+	// e.g. "grubrun.example.com:23234". Optional: it is only shown in share
+	// hints, and the SSH hint is hidden when it is empty.
+	PublicSSHAddr string
+	// WebURL is the public URL of the web client, e.g.
+	// "https://grubrun.example.com". Optional: it is only shown in share
+	// hints, and the web hint is hidden when it is empty.
+	WebURL string
 }
 
 // Addr returns the host:port the SSH server listens on.
@@ -37,6 +46,9 @@ func LoadConfig() Config {
 		Port:        getEnv("SSH_PORT", "23234"),
 		HostKeyPath: getEnv("SSH_HOST_KEY_PATH", ".ssh/id_ed25519"),
 		APIURL:      getEnv("GRUBRUN_API_URL", "http://localhost:8000"),
+
+		PublicSSHAddr: os.Getenv("SSH_PUBLIC_ADDR"),
+		WebURL:        os.Getenv("GRUBRUN_WEB_URL"),
 	}
 }
 

@@ -7,7 +7,10 @@ import (
 )
 
 // configEnvVars are the environment variables LoadConfig reads.
-var configEnvVars = []string{"SSH_HOST", "SSH_PORT", "SSH_HOST_KEY_PATH", "GRUBRUN_API_URL"}
+var configEnvVars = []string{
+	"SSH_HOST", "SSH_PORT", "SSH_HOST_KEY_PATH", "GRUBRUN_API_URL",
+	"SSH_PUBLIC_ADDR", "GRUBRUN_WEB_URL",
+}
 
 // clearConfigEnv blanks every config variable for the duration of the test so
 // values from the developer's shell don't leak in. LoadConfig treats an empty
@@ -41,6 +44,8 @@ func TestLoadConfigEnvOverrides(t *testing.T) {
 	t.Setenv("SSH_PORT", "2222")
 	t.Setenv("SSH_HOST_KEY_PATH", "/app/.ssh/id_ed25519")
 	t.Setenv("GRUBRUN_API_URL", "http://server:8000")
+	t.Setenv("SSH_PUBLIC_ADDR", "grubrun.example.com:23234")
+	t.Setenv("GRUBRUN_WEB_URL", "https://grubrun.example.com")
 
 	got := app.LoadConfig()
 	want := app.Config{
@@ -48,6 +53,9 @@ func TestLoadConfigEnvOverrides(t *testing.T) {
 		Port:        "2222",
 		HostKeyPath: "/app/.ssh/id_ed25519",
 		APIURL:      "http://server:8000",
+
+		PublicSSHAddr: "grubrun.example.com:23234",
+		WebURL:        "https://grubrun.example.com",
 	}
 
 	if got != want {

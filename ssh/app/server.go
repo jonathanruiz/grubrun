@@ -21,10 +21,11 @@ import (
 const shutdownTimeout = 30 * time.Second
 
 // ModelFunc builds the Bubble Tea model for one SSH session. ctx is cancelled
-// when the session ends; client talks to the grubrun backend. Taking the model
+// when the session ends; client talks to the grubrun backend; cfg carries
+// settings the TUI shows, like share links. Taking the model
 // from the caller keeps this package free of the TUI, which itself imports
 // this package for the API client.
-type ModelFunc func(ctx context.Context, user string, client *Client) tea.Model
+type ModelFunc func(ctx context.Context, user string, client *Client, cfg Config) tea.Model
 
 // Run starts the SSH server using settings from the environment, serving the
 // model newModel builds to each session. It blocks until the process receives
@@ -35,7 +36,7 @@ func Run(newModel ModelFunc) {
 
 	// Wish calls this for every new session.
 	teaHandler := func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
-		return newModel(sess.Context(), sess.User(), client), nil
+		return newModel(sess.Context(), sess.User(), client, cfg), nil
 	}
 
 	srv, err := wish.NewServer(

@@ -52,6 +52,7 @@ type session struct {
 	// still in flight.
 	ctx    context.Context
 	api    backend
+	links  ShareLinks
 	user   string
 	styles Styles
 	isDark bool
@@ -67,12 +68,14 @@ type Model struct {
 }
 
 // New returns the root model for a session belonging to user. ctx should end
-// with the SSH session; api is used for every backend call.
-func New(ctx context.Context, user string, api backend) Model {
+// with the SSH session; api is used for every backend call; links say where
+// others can join a run.
+func New(ctx context.Context, user string, api backend, links ShareLinks) Model {
 	sess := &session{
-		ctx:  ctx,
-		api:  api,
-		user: user,
+		ctx:   ctx,
+		api:   api,
+		links: links,
+		user:  user,
 		// Assume a dark background until the terminal tells us otherwise.
 		styles: NewStyles(true),
 		isDark: true,

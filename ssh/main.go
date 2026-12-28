@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	app.Run(func(ctx context.Context, user string, client *app.Client) tea.Model {
-		return tui.New(ctx, user, client)
+	app.Run(func(ctx context.Context, user string, client *app.Client, cfg app.Config) tea.Model {
+		return tui.New(ctx, user, client, tui.ShareLinks{SSHAddr: cfg.PublicSSHAddr, WebURL: cfg.WebURL})
 	})
 }

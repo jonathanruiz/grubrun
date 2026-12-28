@@ -184,14 +184,54 @@ func (c createScreen) View() string {
 			st.Error.Width(formWidth(c.sess)).Render("Couldn't create the run. "+friendlyError(c.err)) + "\n\n" +
 			st.Help.Render("enter retry • esc back")
 	case phaseCreated:
-		return st.Heading.Render("Run created") + "\n\n" +
-			c.summary() + "\n\n" +
-			st.Text.Render("Run ID: ") + st.Accent.Render(c.created.OrderId) + "\n\n" +
-			st.Help.Render("enter done")
+		return c.createdView()
 	}
 	return st.Heading.Render("Start a run") + "\n\n" +
 		c.form.View() + "\n\n" +
 		st.Help.Render("enter next • shift+tab back • esc cancel")
+}
+
+// createdView shows the new run's ID and how others can join it.
+func (c createScreen) createdView() string {
+	st := c.sess.styles
+	id := c.created.OrderId
+	var b strings.Builder
+
+	b.WriteString(st.Success.Bold(true).Render("✓ Run created"))
+	b.WriteString("\n\n")
+	b.WriteString(c.summary())
+	b.WriteString("\n\n")
+	b.WriteString(st.Text.Render("Run ID  "))
+	b.WriteString(st.Accent.Render(id))
+	b.WriteString("\n\n")
+
+	links := c.sess.links
+	web, ssh := links.webRunURL(id), links.sshCommand()
+	if web == "" && ssh == "" {
+		b.WriteString(st.Text.Render("Share the run ID with your group so they can join."))
+	} else {
+		b.WriteString(st.Text.Render("Share it with your group:"))
+		b.WriteString("\n")
+		hint := func(label, value, note string) {
+			b.WriteString("\n")
+			b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top,
+				st.Label.Render(label), st.Accent.UnsetBold().Render(value)))
+			if note != "" {
+				b.WriteString("\n")
+				b.WriteString(st.Label.Render("") + st.Muted.Render(note))
+			}
+		}
+		if web != "" {
+			hint("Web", web, "")
+		}
+		if ssh != "" {
+			hint("SSH", ssh, "then choose “Join a run” and enter "+id)
+		}
+	}
+
+	b.WriteString("\n\n")
+	b.WriteString(st.Help.Render("enter done"))
+	return b.String()
 }
 
 // summary renders the run details as label/value lines.
