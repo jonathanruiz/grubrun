@@ -84,3 +84,73 @@ clients expect it at `localhost:8000`.
 
 See [`ssh/README.md`](ssh/README.md) for the SSH client's keys, tests and
 code layout.
+
+## Deploying
+
+`docker-compose.yaml` is set up for running on your own machine. To run it on
+a server for other people, change the settings below.
+
+### SSH host key
+
+The SSH client's host key is its identity: `ssh` remembers it, and if it
+changes, returning users get a "REMOTE HOST IDENTIFICATION HAS CHANGED"
+warning. The key is created on first start and kept in the `ssh-hostkey`
+volume, so it survives rebuilds, restarts and `docker compose down`.
+
+`docker compose down -v` deletes the volume, and with it the key. Avoid it
+on a deployed server, or back the key up first:
+
+```sh
+docker compose cp ssh:/app/.ssh ./ssh-hostkey-backup
+```
+
+### SSH port
+
+The SSH client listens on port 23234, so people connect with
+`ssh -p 23234 your-host`. To let them type just `ssh your-host`, publish it
+on port 22 instead:
+
+```yaml
+  ssh:
+    ports:
+      - "22:23234"
+```
+
+Port 22 is usually taken by the machine's own SSH server, so move that one
+to another port first, and make sure you can still log in on it before
+switching.
+
+### SSH client settings
+
+Set these on the `ssh` service. The last two are only shown to people, in the
+share hints after starting a run, so they must be public addresses.
+
+| Variable            | Default                 | Set it to                                                          |
+| ------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `GRUBRUN_API_URL`   | `http://localhost:8000` | The server, as the SSH container reaches it (`http://server:8000`) |
+| `SSH_HOST`          | `0.0.0.0`               | Leave as is                                                        |
+| `SSH_PORT`          | `23234`                 | Leave as is; change the published port instead                     |
+| `SSH_HOST_KEY_PATH` | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                |
+| `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com:23234`, or just `grubrun.example.com` on port 22 |
+| `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`    |
+
+If `SSH_PUBLIC_ADDR` or `GRUBRUN_WEB_URL` is unset, that share hint is hidden
+rather than shown wrong.
+
+### Known limits
+
+- **Runs live in memory.** Restarting or redeploying the server clears every
+  run. The SSH client reconnects and says the run no longer exists; the web
+  client shows an empty page until reloaded.
+- **The web client only works on localhost.** It calls
+  `http://localhost:8000` (`client/config.ts`) and `ws://localhost:8000/ws`
+  (`client/src/components/OrderCollect.tsx`) from the browser, so on any
+  other machine it can't reach the server. Serving it from a real domain
+  needs those made configurable first. The SSH client doesn't have this
+  problem; it reaches the server over the Docker network.
+- **The order limit is checked by the clients, not the server.** Both
+  clients stop taking orders once a run is full, but two orders sent at the
+  same moment can both get in.
+- **There is no authentication.** Anyone who can reach the server can start
+  or join a run, on the web or over SSH, under any name. The server also
+  accepts requests from any origin (CORS and WebSocket).
