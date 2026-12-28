@@ -3,13 +3,13 @@ module grubrun-ssh
 go 1.26.0
 
 require (
+	charm.land/bubbletea/v2 v2.4.1
 	charm.land/log/v2 v2.0.1
 	charm.land/ssh v0.4.3
 	charm.land/wish/v2 v2.0.6
 )
 
 require (
-	charm.land/bubbletea/v2 v2.4.1 // indirect
 	charm.land/lipgloss/v2 v2.0.6 // indirect
 	github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be // indirect
 	github.com/bits-and-blooms/bitset v1.24.6 // indirect

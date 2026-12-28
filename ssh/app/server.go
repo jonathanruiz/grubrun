@@ -8,11 +8,15 @@ import (
 	"syscall"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/log/v2"
 	"charm.land/ssh"
 	"charm.land/wish/v2"
 	"charm.land/wish/v2/activeterm"
+	bm "charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
+
+	"grubrun-ssh/app/tui"
 )
 
 // shutdownTimeout bounds how long open sessions get to finish on shutdown.
@@ -27,9 +31,9 @@ func Run() {
 		wish.WithAddress(cfg.Addr()),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		// Middleware runs last-to-first: logging wraps activeterm, which
-		// wraps the session handler.
+		// wraps the Bubble Tea program.
 		wish.WithMiddleware(
-			welcomeMiddleware(),
+			bm.Middleware(teaHandler),
 			activeterm.Middleware(), // reject sessions without a PTY
 			logging.StructuredMiddleware(),
 		),
@@ -59,13 +63,8 @@ func Run() {
 	}
 }
 
-// welcomeMiddleware is a temporary session handler that greets the user and
-// exits. It will be replaced by the Bubble Tea TUI.
-func welcomeMiddleware() wish.Middleware {
-	return func(next ssh.Handler) ssh.Handler {
-		return func(sess ssh.Session) {
-			wish.Println(sess, "Welcome to Grub Run, "+sess.User()+"!")
-			next(sess)
-		}
-	}
+// teaHandler builds the Bubble Tea model for a new SSH session. Wish wires
+// the session's input, output and window size into the program.
+func teaHandler(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
+	return tui.New(sess.User()), nil
 }
