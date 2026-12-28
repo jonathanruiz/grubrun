@@ -243,7 +243,7 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
-		if c.phase == collectReady {
+		if c.phase == collectReady && !c.run.IsFull() {
 			// Every key goes to the form, so q can be typed into an order.
 			if !c.sending {
 				c.sent = false
@@ -282,6 +282,11 @@ func (c collectScreen) updateForm(msg tea.Msg) (screen, tea.Cmd) {
 	case huh.StateAborted:
 		return c, navigate(screenMenu)
 	case huh.StateCompleted:
+		// The run may have filled up while this order was being typed. The
+		// server doesn't enforce the limit, so the client must.
+		if c.run.IsFull() {
+			return c, nil
+		}
 		if !c.live {
 			c.sendErr = errNotLive
 			c.form = newOrderForm(c.sess, c.entry)
@@ -320,7 +325,22 @@ func (c collectScreen) View() string {
 	return heading + "\n\n" +
 		c.details() + "\n\n" +
 		c.ordersTable() + "\n\n" +
-		st.Heading.Render("Add your order") + "\n\n" +
+		c.addOrderView()
+}
+
+// addOrderView is the section under the orders: the add-order form, or a
+// note that the run is full.
+func (c collectScreen) addOrderView() string {
+	st := c.sess.styles
+	if c.run.IsFull() {
+		// Same wording as the web client's OrderCollect page.
+		note := st.Accent.Render("Maximum number of orders reached for this run.")
+		if c.sent {
+			note = st.Success.Render("✓ Order sent") + "\n" + note
+		}
+		return note + "\n\n" + st.Help.Render("esc leave run")
+	}
+	return st.Heading.Render("Add your order") + "\n\n" +
 		c.form.View() + "\n" +
 		c.formStatus() + "\n\n" +
 		st.Help.Render("enter next/send • shift+tab back • esc leave run")
