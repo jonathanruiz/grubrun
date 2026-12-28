@@ -2,9 +2,14 @@
 package tui
 
 import (
+	"context"
+	"errors"
+	"net"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+
+	"grubrun-ssh/app"
 )
 
 // screenID names a screen the root model can show.
@@ -33,10 +38,20 @@ func navigate(to screenID) tea.Cmd {
 	return func() tea.Msg { return navigateMsg{to: to} }
 }
 
+// backend is the part of the grubrun API the TUI uses. *app.Client
+// implements it; tests can substitute a fake.
+type backend interface {
+	CreateOrderRun(ctx context.Context, run app.OrderRun) (app.OrderRun, error)
+}
+
 // session is state shared by every screen in one SSH session. Screens hold a
 // pointer to it; only the root model's Update changes it, and Bubble Tea runs
 // Update and View on one goroutine, so no locking is needed.
 type session struct {
+	// ctx is cancelled when the SSH session ends, stopping any requests
+	// still in flight.
+	ctx    context.Context
+	api    backend
 	user   string
 	styles Styles
 	isDark bool
@@ -51,9 +66,12 @@ type Model struct {
 	current screen
 }
 
-// New returns the root model for a session belonging to user.
-func New(user string) Model {
+// New returns the root model for a session belonging to user. ctx should end
+// with the SSH session; api is used for every backend call.
+func New(ctx context.Context, user string, api backend) Model {
 	sess := &session{
+		ctx:  ctx,
+		api:  api,
 		user: user,
 		// Assume a dark background until the terminal tells us otherwise.
 		styles: NewStyles(true),
@@ -138,4 +156,21 @@ func (p placeholder) View() string {
 	return st.Heading.Render(p.title) + "\n\n" +
 		st.Muted.Render("Coming soon.") + "\n\n" +
 		st.Help.Render("esc back")
+}
+
+// friendlyError turns a backend error into a sentence for the user. The
+// details of network failures mean nothing to someone on the other end of
+// an SSH session.
+func friendlyError(err error) string {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+		return "The Grub Run server took too long to respond. Try again in a moment."
+	case errors.As(err, &netErr):
+		return "Can't reach the Grub Run server. Try again in a moment."
+	case errors.Is(err, app.ErrRunNotFound):
+		return "There's no run with that ID."
+	default:
+		return "Something went wrong: " + err.Error()
+	}
 }

@@ -1,19 +1,26 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/mail"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+
+	"grubrun-ssh/app"
 )
 
 // maxOrdersLimit caps how many orders one run can collect.
 const maxOrdersLimit = 99
+
+// createTimeout bounds the create request, on top of the session's context.
+const createTimeout = 15 * time.Second
 
 // runForm holds what the user typed into the create form. Huh writes into
 // these fields through pointers, so a runForm must not be copied while the
@@ -25,11 +32,42 @@ type runForm struct {
 	max      string
 }
 
-// createScreen collects the details for a new order run.
+// orderRun converts the form values into the run to send to the server.
+// Validation has already passed, so max parses.
+func (v *runForm) orderRun() app.OrderRun {
+	maxOrders, _ := strconv.Atoi(strings.TrimSpace(v.max))
+	return app.OrderRun{
+		Owner:    strings.TrimSpace(v.name),
+		Email:    strings.TrimSpace(v.email),
+		Location: strings.TrimSpace(v.location),
+		MaxOrder: maxOrders,
+	}
+}
+
+// createPhase is where the create screen is in its flow.
+type createPhase int
+
+const (
+	phaseForm       createPhase = iota // filling in the form
+	phaseSubmitting                    // waiting for the server
+	phaseFailed                        // the server call failed
+	phaseCreated                       // the run exists
+)
+
+// runCreatedMsg reports a successful create.
+type runCreatedMsg struct{ run app.OrderRun }
+
+// runCreateFailedMsg reports a failed create.
+type runCreateFailedMsg struct{ err error }
+
+// createScreen collects the details for a new order run and creates it.
 type createScreen struct {
-	sess   *session
-	values *runForm
-	form   *huh.Form
+	sess    *session
+	values  *runForm
+	form    *huh.Form
+	phase   createPhase
+	created app.OrderRun
+	err     error
 }
 
 func newCreateScreen(sess *session) createScreen {
@@ -75,49 +113,99 @@ func (c createScreen) Init() tea.Cmd {
 }
 
 func (c createScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
-	// Once the form is finished, esc returns to the menu.
-	if c.form.State == huh.StateCompleted {
-		if k, ok := msg.(tea.KeyPressMsg); ok && (k.String() == "esc" || k.String() == "q") {
-			return c, navigate(screenMenu)
-		}
+	switch msg := msg.(type) {
+	case runCreatedMsg:
+		c.phase, c.created, c.err = phaseCreated, msg.run, nil
+		return c, nil
+	case runCreateFailedMsg:
+		c.phase, c.err = phaseFailed, msg.err
 		return c, nil
 	}
 
-	f, cmd := c.form.Update(msg)
-	if form, ok := f.(*huh.Form); ok {
-		c.form = form
+	switch c.phase {
+	case phaseForm:
+		f, cmd := c.form.Update(msg)
+		if form, ok := f.(*huh.Form); ok {
+			c.form = form
+		}
+		switch c.form.State {
+		case huh.StateAborted:
+			return c, navigate(screenMenu)
+		case huh.StateCompleted:
+			c.phase = phaseSubmitting
+			return c, tea.Batch(cmd, c.submit())
+		}
+		return c, cmd
+
+	case phaseFailed:
+		if k, ok := msg.(tea.KeyPressMsg); ok {
+			switch k.String() {
+			case "enter", "r":
+				c.phase, c.err = phaseSubmitting, nil
+				return c, c.submit()
+			case "esc", "q":
+				return c, navigate(screenMenu)
+			}
+		}
+
+	case phaseCreated:
+		if k, ok := msg.(tea.KeyPressMsg); ok && (k.String() == "esc" || k.String() == "q" || k.String() == "enter") {
+			return c, navigate(screenMenu)
+		}
 	}
-	if c.form.State == huh.StateAborted {
-		return c, navigate(screenMenu)
+	return c, nil
+}
+
+// submit returns a command that creates the run on the server.
+func (c createScreen) submit() tea.Cmd {
+	run := c.values.orderRun()
+	ctx, api := c.sess.ctx, c.sess.api
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, createTimeout)
+		defer cancel()
+		created, err := api.CreateOrderRun(ctx, run)
+		if err != nil {
+			return runCreateFailedMsg{err: err}
+		}
+		return runCreatedMsg{run: created}
 	}
-	return c, cmd
 }
 
 func (c createScreen) View() string {
 	st := c.sess.styles
-	if c.form.State == huh.StateCompleted {
-		return st.Heading.Render("Review your run") + "\n\n" +
+	switch c.phase {
+	case phaseSubmitting:
+		return st.Heading.Render("Start a run") + "\n\n" +
 			c.summary() + "\n\n" +
-			st.Muted.Render("Submitting isn't wired up yet.") + "\n\n" +
-			st.Help.Render("esc back")
+			st.Muted.Render("Creating your run…")
+	case phaseFailed:
+		return st.Heading.Render("Start a run") + "\n\n" +
+			c.summary() + "\n\n" +
+			st.Error.Width(formWidth(c.sess)).Render("Couldn't create the run. "+friendlyError(c.err)) + "\n\n" +
+			st.Help.Render("enter retry • esc back")
+	case phaseCreated:
+		return st.Heading.Render("Run created") + "\n\n" +
+			c.summary() + "\n\n" +
+			st.Text.Render("Run ID: ") + st.Accent.Render(c.created.OrderId) + "\n\n" +
+			st.Help.Render("enter done")
 	}
 	return st.Heading.Render("Start a run") + "\n\n" +
 		c.form.View() + "\n\n" +
 		st.Help.Render("enter next • shift+tab back • esc cancel")
 }
 
-// summary renders the entered run details as label/value lines.
+// summary renders the run details as label/value lines.
 func (c createScreen) summary() string {
 	st := c.sess.styles
-	maxOrders, _ := strconv.Atoi(strings.TrimSpace(c.values.max))
+	run := c.values.orderRun()
 	line := func(label, value string) string {
 		return lipgloss.JoinHorizontal(lipgloss.Top, st.Label.Render(label), st.Text.Render(value))
 	}
 	return st.Box.Render(strings.Join([]string{
-		line("Name", strings.TrimSpace(c.values.name)),
-		line("Email", strings.TrimSpace(c.values.email)),
-		line("From", strings.TrimSpace(c.values.location)),
-		line("Max", strconv.Itoa(maxOrders)),
+		line("Name", run.Owner),
+		line("Email", run.Email),
+		line("From", run.Location),
+		line("Max", strconv.Itoa(run.MaxOrder)),
 	}, "\n"))
 }
 

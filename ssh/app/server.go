@@ -15,17 +15,28 @@ import (
 	"charm.land/wish/v2/activeterm"
 	bm "charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
-
-	"grubrun-ssh/app/tui"
 )
 
 // shutdownTimeout bounds how long open sessions get to finish on shutdown.
 const shutdownTimeout = 30 * time.Second
 
-// Run starts the SSH server using settings from the environment. It blocks
-// until the process receives SIGINT or SIGTERM, then shuts down gracefully.
-func Run() {
+// ModelFunc builds the Bubble Tea model for one SSH session. ctx is cancelled
+// when the session ends; client talks to the grubrun backend. Taking the model
+// from the caller keeps this package free of the TUI, which itself imports
+// this package for the API client.
+type ModelFunc func(ctx context.Context, user string, client *Client) tea.Model
+
+// Run starts the SSH server using settings from the environment, serving the
+// model newModel builds to each session. It blocks until the process receives
+// SIGINT or SIGTERM, then shuts down gracefully.
+func Run(newModel ModelFunc) {
 	cfg := LoadConfig()
+	client := NewClient(cfg.APIURL)
+
+	// Wish calls this for every new session.
+	teaHandler := func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
+		return newModel(sess.Context(), sess.User(), client), nil
+	}
 
 	srv, err := wish.NewServer(
 		wish.WithAddress(cfg.Addr()),
@@ -61,10 +72,4 @@ func Run() {
 	if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 		log.Error("could not stop SSH server", "error", err)
 	}
-}
-
-// teaHandler builds the Bubble Tea model for a new SSH session. Wish wires
-// the session's input, output and window size into the program.
-func teaHandler(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
-	return tui.New(sess.User()), nil
 }
