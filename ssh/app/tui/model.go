@@ -168,6 +168,8 @@ func friendlyError(err error) string {
 		return "The Grub Run server took too long to respond. Try again in a moment."
 	case errors.As(err, &netErr):
 		return "Can't reach the Grub Run server. Try again in a moment."
+	case errors.Is(err, errRunGone):
+		return "This run no longer exists. The Grub Run server may have restarted."
 	case errors.Is(err, app.ErrRunNotFound):
 		return "There's no run with that ID."
 	default:

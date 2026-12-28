@@ -19,12 +19,37 @@ import (
 // loadTimeout bounds the request that loads a run.
 const loadTimeout = 15 * time.Second
 
+// Reconnect delays after the live connection drops: they double from
+// reconnectMinDelay up to reconnectMaxDelay.
+const (
+	reconnectMinDelay = time.Second
+	reconnectMaxDelay = 10 * time.Second
+)
+
+// errRunGone means a run that was open no longer exists, which happens when
+// the server restarts: it keeps runs in memory.
+var errRunGone = errors.New("run no longer exists")
+
+// collectToken identifies one collect screen, so delayed messages like a
+// reconnect timer can't act on a later screen for the same run. It has a
+// field because pointers to zero-size values may compare equal.
+type collectToken struct{ _ byte }
+
+// subscribeFailedMsg reports that opening the live connection failed.
+type subscribeFailedMsg struct {
+	token *collectToken
+	err   error
+}
+
+// reconnectMsg says it's time to try the live connection again.
+type reconnectMsg struct{ token *collectToken }
+
 // runLoadedMsg carries a freshly loaded run.
 type runLoadedMsg struct{ run app.OrderRun }
 
 // subscribedMsg reports that the live connection for a run is open.
 type subscribedMsg struct {
-	runID string
+	token *collectToken
 	sub   *app.Subscription
 }
 
@@ -82,10 +107,13 @@ type collectScreen struct {
 	err   error
 
 	// ctx lives as long as the screen; cancel ends the subscription.
-	ctx    context.Context
-	cancel context.CancelFunc
-	sub    *app.Subscription // nil until connected
-	live   bool              // sub is delivering updates
+	ctx          context.Context
+	cancel       context.CancelFunc
+	token        *collectToken
+	sub          *app.Subscription // nil until connected
+	live         bool              // sub is delivering updates
+	reconnecting bool              // a reconnect is scheduled or underway
+	retries      int               // reconnect attempts since last connected
 
 	// The add-order form, shown under the orders.
 	entry   *orderEntry
@@ -99,7 +127,7 @@ func newCollectScreen(sess *session, runID string) collectScreen {
 	ctx, cancel := context.WithCancel(sess.ctx)
 	entry := &orderEntry{name: sess.user}
 	return collectScreen{
-		sess: sess, runID: runID, ctx: ctx, cancel: cancel,
+		sess: sess, runID: runID, ctx: ctx, cancel: cancel, token: &collectToken{},
 		entry: entry, form: newOrderForm(sess, entry),
 	}
 }
@@ -155,14 +183,30 @@ func (c collectScreen) Init() tea.Cmd {
 // connect returns a command that opens the live connection. The run is
 // loaded once it is open, so no update can slip in between the two.
 func (c collectScreen) connect() tea.Cmd {
-	ctx, api, runID := c.ctx, c.sess.api, c.runID
+	ctx, api, runID, token := c.ctx, c.sess.api, c.runID, c.token
 	return func() tea.Msg {
 		sub, err := api.Subscribe(ctx, runID)
 		if err != nil {
-			return runLoadFailedMsg{runID: runID, err: err}
+			return subscribeFailedMsg{token: token, err: err}
 		}
-		return subscribedMsg{runID: runID, sub: sub}
+		return subscribedMsg{token: token, sub: sub}
 	}
+}
+
+// scheduleReconnect marks the connection as down and returns a command that
+// tries again after a delay that grows with each failed attempt.
+func (c collectScreen) scheduleReconnect() (collectScreen, tea.Cmd) {
+	c.sub, c.live, c.reconnecting = nil, false, true
+	if c.ctx.Err() != nil {
+		return c, nil // the screen is closed; stay down
+	}
+	delay := reconnectMaxDelay
+	if c.retries < 4 { // 1s, 2s, 4s, 8s, then the cap
+		delay = min(reconnectMinDelay<<c.retries, reconnectMaxDelay)
+	}
+	c.retries++
+	token := c.token
+	return c, tea.Tick(delay, func(time.Time) tea.Msg { return reconnectMsg{token: token} })
 }
 
 // waitForUpdate returns a command that delivers sub's next update, or
@@ -194,12 +238,30 @@ func (c collectScreen) load() tea.Cmd {
 func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case subscribedMsg:
-		if msg.runID != c.runID {
+		if msg.token != c.token {
 			msg.sub.Close() // a connection for a screen that's gone
 			return c, nil
 		}
-		c.sub, c.live = msg.sub, true
+		c.sub, c.live, c.reconnecting, c.retries = msg.sub, true, false, 0
+		// Load (again, after a reconnect) to catch up on anything missed
+		// while the connection was down.
 		return c, tea.Batch(c.load(), waitForUpdate(c.sub))
+
+	case subscribeFailedMsg:
+		if msg.token != c.token {
+			return c, nil
+		}
+		if c.phase == collectReady {
+			// Keep showing the run and keep trying.
+			return c.scheduleReconnect()
+		}
+		c.phase, c.err = collectFailed, msg.err
+
+	case reconnectMsg:
+		if msg.token != c.token || c.ctx.Err() != nil {
+			return c, nil
+		}
+		return c, c.connect()
 
 	case runUpdatedMsg:
 		if msg.sub != c.sub {
@@ -210,7 +272,8 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 
 	case subscriptionEndedMsg:
 		if msg.sub == c.sub {
-			c.live = false
+			// The connection dropped without us leaving the screen.
+			return c.scheduleReconnect()
 		}
 
 	case runLoadedMsg:
@@ -222,9 +285,18 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 			c.phase, c.run, c.err = collectReady, msg.run, nil
 		}
 	case runLoadFailedMsg:
-		if msg.runID == c.runID {
-			c.phase, c.err = collectFailed, msg.err
+		if msg.runID != c.runID {
+			return c, nil
 		}
+		switch {
+		case c.phase != collectReady:
+			c.phase, c.err = collectFailed, msg.err
+		case errors.Is(msg.err, app.ErrRunNotFound):
+			// The run was there and now isn't: the server restarted.
+			c.phase, c.err = collectFailed, errRunGone
+		}
+		// Any other failure while the run is shown is a reload after a
+		// reconnect; live updates will bring the run up to date.
 	case orderSentMsg:
 		if msg.sub == c.sub {
 			// Keep the name for the next order; clear the order itself.
@@ -259,6 +331,7 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 					c.sub.Close() // reconnect from scratch
 				}
 				c.phase, c.err, c.sub, c.live = collectLoading, nil, nil, false
+				c.reconnecting, c.retries = false, 0
 				return c, c.connect()
 			}
 		}
@@ -306,9 +379,12 @@ func (c collectScreen) View() string {
 	st := c.sess.styles
 	heading := st.Heading.Render("Run ") + st.Accent.Render(c.runID)
 	if c.phase == collectReady {
-		if c.live {
+		switch {
+		case c.live:
 			heading += "  " + st.Success.Render("● live")
-		} else {
+		case c.reconnecting:
+			heading += "  " + st.Muted.Render("○ reconnecting…")
+		default:
 			heading += "  " + st.Muted.Render("○ not live")
 		}
 	}
