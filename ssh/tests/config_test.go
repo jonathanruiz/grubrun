@@ -1,0 +1,76 @@
+package tests
+
+import (
+	"testing"
+
+	"grubrun-ssh/app"
+)
+
+// configEnvVars are the environment variables LoadConfig reads.
+var configEnvVars = []string{"SSH_HOST", "SSH_PORT", "SSH_HOST_KEY_PATH", "GRUBRUN_API_URL"}
+
+// clearConfigEnv blanks every config variable for the duration of the test so
+// values from the developer's shell don't leak in. LoadConfig treats an empty
+// value the same as unset.
+func clearConfigEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range configEnvVars {
+		t.Setenv(k, "")
+	}
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	clearConfigEnv(t)
+
+	got := app.LoadConfig()
+	want := app.Config{
+		Host:        "0.0.0.0",
+		Port:        "23234",
+		HostKeyPath: ".ssh/id_ed25519",
+		APIURL:      "http://localhost:8000",
+	}
+
+	if got != want {
+		t.Fatalf("LoadConfig() = %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadConfigEnvOverrides(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("SSH_HOST", "127.0.0.1")
+	t.Setenv("SSH_PORT", "2222")
+	t.Setenv("SSH_HOST_KEY_PATH", "/app/.ssh/id_ed25519")
+	t.Setenv("GRUBRUN_API_URL", "http://server:8000")
+
+	got := app.LoadConfig()
+	want := app.Config{
+		Host:        "127.0.0.1",
+		Port:        "2222",
+		HostKeyPath: "/app/.ssh/id_ed25519",
+		APIURL:      "http://server:8000",
+	}
+
+	if got != want {
+		t.Fatalf("LoadConfig() = %+v, want %+v", got, want)
+	}
+}
+
+func TestConfigAddr(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  app.Config
+		want string
+	}{
+		{"ipv4", app.Config{Host: "0.0.0.0", Port: "23234"}, "0.0.0.0:23234"},
+		{"hostname", app.Config{Host: "localhost", Port: "22"}, "localhost:22"},
+		{"ipv6", app.Config{Host: "::1", Port: "23234"}, "[::1]:23234"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.Addr(); got != tt.want {
+				t.Fatalf("Addr() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
