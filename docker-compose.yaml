@@ -34,6 +34,11 @@ services:
       # people can reach, not compose service names.
       SSH_PUBLIC_ADDR: localhost:23234
       GRUBRUN_WEB_URL: http://localhost:8080
+    volumes:
+      # Keep the SSH host key across container rebuilds and recreates.
+      # Without it, every redeploy generates a new key and returning users
+      # get ssh's "REMOTE HOST IDENTIFICATION HAS CHANGED" warning.
+      - ssh-hostkey:/app/.ssh
     depends_on:
       - server
 
@@ -46,3 +51,8 @@ services:
       - "8080:80"
     depends_on:
       - server
+
+volumes:
+  # The SSH server's host key. `docker compose down` keeps it; only
+  # `docker compose down -v` removes it, which changes the server's identity.
+  ssh-hostkey:
