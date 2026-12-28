@@ -1,0 +1,58 @@
+# Runs the whole Grub Run stack locally:
+#
+#   web:  http://localhost:8080
+#   ssh:  ssh -p 23234 localhost
+#   api:  http://localhost:8000
+#
+# Start it with `docker compose up --build`.
+
+name: grubrun
+
+services:
+  # Go HTTP/WebSocket backend. Both clients talk to it.
+  server:
+    build:
+      context: server
+      dockerfile: docker/Dockerfile
+    ports:
+      # Published because the web client runs in the browser and calls
+      # http://localhost:8000 and ws://localhost:8000/ws directly
+      # (client/config.ts).
+      - "8000:8000"
+
+  # SSH client (Wish + Bubble Tea). A second client of the same API.
+  ssh:
+    build:
+      context: ssh
+      dockerfile: docker/Dockerfile
+    ports:
+      - "23234:23234"
+    environment:
+      # The backend, over the compose network.
+      GRUBRUN_API_URL: http://server:8000
+      # Shown in share hints after creating a run; they must be addresses
+      # people can reach, not compose service names.
+      SSH_PUBLIC_ADDR: localhost:23234
+      GRUBRUN_WEB_URL: http://localhost:8080
+    volumes:
+      # Keep the SSH host key across container rebuilds and recreates.
+      # Without it, every redeploy generates a new key and returning users
+      # get ssh's "REMOTE HOST IDENTIFICATION HAS CHANGED" warning.
+      - ssh-hostkey:/app/.ssh
+    depends_on:
+      - server
+
+  # React web client, served by nginx.
+  client:
+    build:
+      context: client
+      dockerfile: docker/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - server
+
+volumes:
+  # The SSH server's host key. `docker compose down` keeps it; only
+  # `docker compose down -v` removes it, which changes the server's identity.
+  ssh-hostkey:

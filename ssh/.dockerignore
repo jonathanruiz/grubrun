@@ -1,0 +1,22 @@
+# Prebuilt local binary
+
+grubrun-ssh
+
+# Local SSH host key (the container generates and keeps its own)
+
+.ssh
+
+# Docker files
+
+docker
+.dockerignore
+
+# Tests (not needed to build the binary)
+
+tests
+
+# Git files
+
+.git
+.gitignore
+.DS_Store
