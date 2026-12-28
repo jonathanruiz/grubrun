@@ -13,6 +13,11 @@ watch orders arrive live, and add your own. It is built with Charm's
 [Huh](https://github.com/charmbracelet/huh) (forms) and
 [Lip Gloss](https://github.com/charmbracelet/lipgloss) (styling).
 
+The SSH client is a second client of the same backend, not part of it: it
+uses the same HTTP and WebSocket API as the web client, so both see the same
+runs live. See the [root README](../README.md) for how the pieces fit
+together and how to run the whole stack.
+
 ## Running it locally
 
 ### With Go (for development)
