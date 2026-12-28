@@ -2,12 +2,14 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
 
@@ -36,6 +38,23 @@ type runUpdatedMsg struct {
 type subscriptionEndedMsg struct {
 	sub *app.Subscription
 	err error
+}
+
+// orderSentMsg reports that an order went out on sub. The run itself comes
+// back as a runUpdatedMsg once the server broadcasts it.
+type orderSentMsg struct{ sub *app.Subscription }
+
+// orderSendFailedMsg reports that sending an order on sub failed.
+type orderSendFailedMsg struct {
+	sub *app.Subscription
+	err error
+}
+
+// orderEntry holds what the user typed into the add-order form. Huh writes
+// into it through pointers, so it lives behind a pointer.
+type orderEntry struct {
+	name  string
+	order string
 }
 
 // runLoadFailedMsg reports that loading a run failed.
@@ -67,11 +86,60 @@ type collectScreen struct {
 	cancel context.CancelFunc
 	sub    *app.Subscription // nil until connected
 	live   bool              // sub is delivering updates
+
+	// The add-order form, shown under the orders.
+	entry   *orderEntry
+	form    *huh.Form
+	sending bool
+	sent    bool  // the last order went out; cleared on the next edit
+	sendErr error // why the last order didn't go out
 }
 
 func newCollectScreen(sess *session, runID string) collectScreen {
 	ctx, cancel := context.WithCancel(sess.ctx)
-	return collectScreen{sess: sess, runID: runID, ctx: ctx, cancel: cancel}
+	entry := &orderEntry{name: sess.user}
+	return collectScreen{
+		sess: sess, runID: runID, ctx: ctx, cancel: cancel,
+		entry: entry, form: newOrderForm(sess, entry),
+	}
+}
+
+// newOrderForm builds the add-order form, writing into entry.
+func newOrderForm(sess *session, entry *orderEntry) *huh.Form {
+	return huh.NewForm(
+		huh.NewGroup(
+			huh.NewInput().
+				Title("Your name").
+				Value(&entry.name).
+				CharLimit(50).
+				Validate(validateRequired("name")),
+			huh.NewInput().
+				Title("Your order").
+				Placeholder("2 al pastor, no onions").
+				Value(&entry.order).
+				CharLimit(200).
+				Validate(validateRequired("order")),
+		),
+	).
+		WithTheme(formTheme(sess)).
+		WithKeyMap(formKeyMap()).
+		WithWidth(formWidth(sess)).
+		WithShowHelp(false)
+}
+
+// sendOrder returns a command that sends the entered order on sub.
+func (c collectScreen) sendOrder() tea.Cmd {
+	sub := c.sub
+	order := app.Order{
+		Owner: strings.TrimSpace(c.entry.name),
+		Order: strings.TrimSpace(c.entry.order),
+	}
+	return func() tea.Msg {
+		if err := sub.Send(order); err != nil {
+			return orderSendFailedMsg{sub: sub, err: err}
+		}
+		return orderSentMsg{sub: sub}
+	}
 }
 
 // Close ends the live connection. The root model calls it when the user
@@ -81,7 +149,7 @@ func (c collectScreen) Close() {
 }
 
 func (c collectScreen) Init() tea.Cmd {
-	return c.connect()
+	return tea.Batch(c.connect(), c.form.Init())
 }
 
 // connect returns a command that opens the live connection. The run is
@@ -157,7 +225,31 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		if msg.runID == c.runID {
 			c.phase, c.err = collectFailed, msg.err
 		}
+	case orderSentMsg:
+		if msg.sub == c.sub {
+			// Keep the name for the next order; clear the order itself.
+			c.sending, c.sent, c.sendErr = false, true, nil
+			c.entry.order = ""
+			c.form = newOrderForm(c.sess, c.entry)
+			return c, c.form.Init()
+		}
+
+	case orderSendFailedMsg:
+		if msg.sub == c.sub {
+			// Keep what was typed so enter sends it again.
+			c.sending, c.sendErr = false, msg.err
+			c.form = newOrderForm(c.sess, c.entry)
+			return c, c.form.Init()
+		}
+
 	case tea.KeyPressMsg:
+		if c.phase == collectReady {
+			// Every key goes to the form, so q can be typed into an order.
+			if !c.sending {
+				c.sent = false
+			}
+			return c.updateForm(msg)
+		}
 		switch msg.String() {
 		case "esc", "q":
 			return c, navigate(screenMenu)
@@ -170,9 +262,40 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 				return c, c.connect()
 			}
 		}
+		return c, nil
 	}
-	return c, nil
+
+	// Anything else (cursor blinks, window size) may be for the form.
+	return c.updateForm(msg)
 }
+
+// updateForm passes msg to the add-order form and acts on the result.
+func (c collectScreen) updateForm(msg tea.Msg) (screen, tea.Cmd) {
+	if c.sending {
+		return c, nil
+	}
+	f, cmd := c.form.Update(msg)
+	if form, ok := f.(*huh.Form); ok {
+		c.form = form
+	}
+	switch c.form.State {
+	case huh.StateAborted:
+		return c, navigate(screenMenu)
+	case huh.StateCompleted:
+		if !c.live {
+			c.sendErr = errNotLive
+			c.form = newOrderForm(c.sess, c.entry)
+			return c, c.form.Init()
+		}
+		c.sending, c.sendErr = true, nil
+		return c, tea.Batch(cmd, c.sendOrder())
+	}
+	return c, cmd
+}
+
+// errNotLive is shown when an order can't be sent because the live
+// connection is down.
+var errNotLive = errors.New("not connected to the run")
 
 func (c collectScreen) View() string {
 	st := c.sess.styles
@@ -197,7 +320,32 @@ func (c collectScreen) View() string {
 	return heading + "\n\n" +
 		c.details() + "\n\n" +
 		c.ordersTable() + "\n\n" +
-		st.Help.Render("esc back")
+		st.Heading.Render("Add your order") + "\n\n" +
+		c.form.View() + "\n" +
+		c.formStatus() + "\n\n" +
+		st.Help.Render("enter next/send • shift+tab back • esc leave run")
+}
+
+// formStatus is the line under the add-order form.
+func (c collectScreen) formStatus() string {
+	st := c.sess.styles
+	switch {
+	case c.sending:
+		return st.Muted.Render("Sending…")
+	case c.sendErr != nil:
+		return st.Error.Width(formWidth(c.sess)).Render("Couldn't send your order: " + sendErrorText(c.sendErr) + " Press enter to try again.")
+	case c.sent:
+		return st.Success.Render("✓ Order sent")
+	}
+	return ""
+}
+
+// sendErrorText explains a failed send.
+func sendErrorText(err error) string {
+	if errors.Is(err, errNotLive) {
+		return "the live connection to the run is down."
+	}
+	return friendlyError(err)
 }
 
 // details renders who is running the run, from where, and how full it is.
@@ -227,12 +375,11 @@ func (c collectScreen) ordersTable() string {
 	}
 
 	cell := lipgloss.NewStyle().Padding(0, 1)
-	return table.New().
+	t := table.New().
 		Border(lipgloss.RoundedBorder()).
 		BorderStyle(lipgloss.NewStyle().Foreground(st.Border)).
 		Headers("#", "Name", "Order").
 		Rows(rows...).
-		Width(contentWidth(c.sess)).
 		Wrap(true).
 		StyleFunc(func(row, col int) lipgloss.Style {
 			switch {
@@ -243,8 +390,15 @@ func (c collectScreen) ordersTable() string {
 			default:
 				return cell.Inherit(st.Text)
 			}
-		}).
-		String()
+		})
+
+	// Fit the table to its content, and only cap it, wrapping long orders,
+	// when that is wider than the screen. Setting a width on a narrow table
+	// would stretch its columns evenly to fill it.
+	if lipgloss.Width(t.String()) > contentWidth(c.sess) {
+		t.Width(contentWidth(c.sess))
+	}
+	return t.String()
 }
 
 // contentWidth is the width for wide content like tables: the terminal width
