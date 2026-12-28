@@ -7,6 +7,7 @@ require (
 	charm.land/log/v2 v2.0.1
 	charm.land/ssh v0.4.3
 	charm.land/wish/v2 v2.0.6
+	github.com/gorilla/websocket v1.5.3
 )
 
 require (
