@@ -39,6 +39,7 @@ func navigate(to screenID) tea.Cmd {
 type session struct {
 	user   string
 	styles Styles
+	isDark bool
 	width  int
 	height int
 }
@@ -56,6 +57,7 @@ func New(user string) Model {
 		user: user,
 		// Assume a dark background until the terminal tells us otherwise.
 		styles: NewStyles(true),
+		isDark: true,
 	}
 	return Model{sess: sess, current: newMenu(sess)}
 }
@@ -71,7 +73,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.sess.width, m.sess.height = msg.Width, msg.Height
 	case tea.BackgroundColorMsg:
-		m.sess.styles = NewStyles(msg.IsDark())
+		m.sess.isDark = msg.IsDark()
+		m.sess.styles = NewStyles(m.sess.isDark)
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
@@ -90,7 +93,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) screenFor(id screenID) screen {
 	switch id {
 	case screenCreate:
-		return newPlaceholder(m.sess, "Start a run")
+		return newCreateScreen(m.sess)
 	case screenJoin:
 		return newPlaceholder(m.sess, "Join a run")
 	default:
