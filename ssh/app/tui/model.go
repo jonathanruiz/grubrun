@@ -19,6 +19,7 @@ const (
 	screenMenu screenID = iota
 	screenCreate
 	screenJoin
+	screenRun // one run's live view; needs a run ID
 )
 
 // screen is one page of the TUI. The root model owns the current screen and
@@ -30,12 +31,21 @@ type screen interface {
 	View() string
 }
 
-// navigateMsg asks the root model to switch to another screen.
-type navigateMsg struct{ to screenID }
+// navigateMsg asks the root model to switch to another screen. runID is set
+// for screenRun.
+type navigateMsg struct {
+	to    screenID
+	runID string
+}
 
 // navigate returns a command that switches to the given screen.
 func navigate(to screenID) tea.Cmd {
 	return func() tea.Msg { return navigateMsg{to: to} }
+}
+
+// openRun returns a command that switches to the live view of a run.
+func openRun(runID string) tea.Cmd {
+	return func() tea.Msg { return navigateMsg{to: screenRun, runID: runID} }
 }
 
 // backend is the part of the grubrun API the TUI uses. *app.Client
@@ -101,7 +111,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 	case navigateMsg:
-		m.current = m.screenFor(msg.to)
+		m.current = m.screenFor(msg)
 		return m, m.current.Init()
 	}
 
@@ -110,13 +120,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// screenFor builds a fresh screen for id.
-func (m Model) screenFor(id screenID) screen {
-	switch id {
+// screenFor builds a fresh screen for a navigation request.
+func (m Model) screenFor(nav navigateMsg) screen {
+	switch nav.to {
 	case screenCreate:
 		return newCreateScreen(m.sess)
 	case screenJoin:
-		return newPlaceholder(m.sess, "Join a run")
+		return newJoinScreen(m.sess)
+	case screenRun:
+		return newPlaceholder(m.sess, "Run "+nav.runID)
 	default:
 		return newMenu(m.sess)
 	}
