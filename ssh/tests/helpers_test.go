@@ -122,6 +122,35 @@ func (fb *fakeBackend) waitForConns(t *testing.T, n int) {
 	}
 }
 
+// dropConnections closes every open WebSocket, as a network blip or a
+// server restart would.
+func (fb *fakeBackend) dropConnections() {
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	for c := range fb.conns {
+		c.Close()
+		delete(fb.conns, c)
+	}
+}
+
+// appendOrder adds an order to a run without broadcasting it, so connected
+// clients only see it if they reload.
+func (fb *fakeBackend) appendOrder(runID string, order app.Order) {
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	run := fb.runs[runID]
+	order.OrderId = runID
+	run.Orders = append(run.Orders, order)
+	fb.runs[runID] = run
+}
+
+// deleteRun removes a run, as a server restart does: runs live in memory.
+func (fb *fakeBackend) deleteRun(runID string) {
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	delete(fb.runs, runID)
+}
+
 // broadcast sends every run to every connected client, as the real server
 // does after any change.
 func (fb *fakeBackend) broadcast() {
