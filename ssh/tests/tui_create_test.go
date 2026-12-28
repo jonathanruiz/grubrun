@@ -32,6 +32,12 @@ func startTUI(t *testing.T, api *app.Client, links tui.ShareLinks) *teatest.Test
 // the last wait. Escape codes are stripped first, so only visible text counts.
 func waitForText(t *testing.T, tm *teatest.TestModel, texts ...string) {
 	t.Helper()
+	waitForTextWithin(t, tm, uiTimeout, texts...)
+}
+
+// waitForTextWithin is waitForText with a custom timeout.
+func waitForTextWithin(t *testing.T, tm *teatest.TestModel, timeout time.Duration, texts ...string) {
+	t.Helper()
 	teatest.WaitFor(t, tm.Output(), func(b []byte) bool {
 		plain := ansi.Strip(string(b))
 		for _, s := range texts {
@@ -40,7 +46,7 @@ func waitForText(t *testing.T, tm *teatest.TestModel, texts ...string) {
 			}
 		}
 		return true
-	}, teatest.WithDuration(uiTimeout), teatest.WithCheckInterval(10*time.Millisecond))
+	}, teatest.WithDuration(timeout), teatest.WithCheckInterval(10*time.Millisecond))
 }
 
 // press sends a single special key, like enter or esc.

@@ -19,6 +19,7 @@ const (
 	screenMenu screenID = iota
 	screenCreate
 	screenJoin
+	screenRun // one run's live view; needs a run ID
 )
 
 // screen is one page of the TUI. The root model owns the current screen and
@@ -30,18 +31,35 @@ type screen interface {
 	View() string
 }
 
-// navigateMsg asks the root model to switch to another screen.
-type navigateMsg struct{ to screenID }
+// closer is implemented by screens holding resources, like a live
+// connection, that must be released when the user leaves the screen.
+type closer interface {
+	Close()
+}
+
+// navigateMsg asks the root model to switch to another screen. runID is set
+// for screenRun.
+type navigateMsg struct {
+	to    screenID
+	runID string
+}
 
 // navigate returns a command that switches to the given screen.
 func navigate(to screenID) tea.Cmd {
 	return func() tea.Msg { return navigateMsg{to: to} }
 }
 
+// openRun returns a command that switches to the live view of a run.
+func openRun(runID string) tea.Cmd {
+	return func() tea.Msg { return navigateMsg{to: screenRun, runID: runID} }
+}
+
 // backend is the part of the grubrun API the TUI uses. *app.Client
 // implements it; tests can substitute a fake.
 type backend interface {
 	CreateOrderRun(ctx context.Context, run app.OrderRun) (app.OrderRun, error)
+	GetOrderRun(ctx context.Context, orderID string) (app.OrderRun, error)
+	Subscribe(ctx context.Context, orderID string) (*app.Subscription, error)
 }
 
 // session is state shared by every screen in one SSH session. Screens hold a
@@ -101,7 +119,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 	case navigateMsg:
-		m.current = m.screenFor(msg.to)
+		if c, ok := m.current.(closer); ok {
+			c.Close()
+		}
+		m.current = m.screenFor(msg)
 		return m, m.current.Init()
 	}
 
@@ -110,13 +131,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// screenFor builds a fresh screen for id.
-func (m Model) screenFor(id screenID) screen {
-	switch id {
+// screenFor builds a fresh screen for a navigation request.
+func (m Model) screenFor(nav navigateMsg) screen {
+	switch nav.to {
 	case screenCreate:
 		return newCreateScreen(m.sess)
 	case screenJoin:
-		return newPlaceholder(m.sess, "Join a run")
+		return newJoinScreen(m.sess)
+	case screenRun:
+		return newCollectScreen(m.sess, nav.runID)
 	default:
 		return newMenu(m.sess)
 	}
@@ -135,32 +158,6 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// placeholder stands in for a screen that isn't built yet.
-type placeholder struct {
-	sess  *session
-	title string
-}
-
-func newPlaceholder(sess *session, title string) placeholder {
-	return placeholder{sess: sess, title: title}
-}
-
-func (p placeholder) Init() tea.Cmd { return nil }
-
-func (p placeholder) Update(msg tea.Msg) (screen, tea.Cmd) {
-	if k, ok := msg.(tea.KeyPressMsg); ok && (k.String() == "esc" || k.String() == "q") {
-		return p, navigate(screenMenu)
-	}
-	return p, nil
-}
-
-func (p placeholder) View() string {
-	st := p.sess.styles
-	return st.Heading.Render(p.title) + "\n\n" +
-		st.Muted.Render("Coming soon.") + "\n\n" +
-		st.Help.Render("esc back")
-}
-
 // friendlyError turns a backend error into a sentence for the user. The
 // details of network failures mean nothing to someone on the other end of
 // an SSH session.
@@ -171,6 +168,8 @@ func friendlyError(err error) string {
 		return "The Grub Run server took too long to respond. Try again in a moment."
 	case errors.As(err, &netErr):
 		return "Can't reach the Grub Run server. Try again in a moment."
+	case errors.Is(err, errRunGone):
+		return "This run no longer exists. The Grub Run server may have restarted."
 	case errors.Is(err, app.ErrRunNotFound):
 		return "There's no run with that ID."
 	default:
