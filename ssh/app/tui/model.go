@@ -52,6 +52,7 @@ func openRun(runID string) tea.Cmd {
 // implements it; tests can substitute a fake.
 type backend interface {
 	CreateOrderRun(ctx context.Context, run app.OrderRun) (app.OrderRun, error)
+	GetOrderRun(ctx context.Context, orderID string) (app.OrderRun, error)
 }
 
 // session is state shared by every screen in one SSH session. Screens hold a
@@ -128,7 +129,7 @@ func (m Model) screenFor(nav navigateMsg) screen {
 	case screenJoin:
 		return newJoinScreen(m.sess)
 	case screenRun:
-		return newPlaceholder(m.sess, "Run "+nav.runID)
+		return newCollectScreen(m.sess, nav.runID)
 	default:
 		return newMenu(m.sess)
 	}
@@ -145,32 +146,6 @@ func (m Model) View() tea.View {
 	v := tea.NewView(st.App.Render(b.String()))
 	v.AltScreen = true
 	return v
-}
-
-// placeholder stands in for a screen that isn't built yet.
-type placeholder struct {
-	sess  *session
-	title string
-}
-
-func newPlaceholder(sess *session, title string) placeholder {
-	return placeholder{sess: sess, title: title}
-}
-
-func (p placeholder) Init() tea.Cmd { return nil }
-
-func (p placeholder) Update(msg tea.Msg) (screen, tea.Cmd) {
-	if k, ok := msg.(tea.KeyPressMsg); ok && (k.String() == "esc" || k.String() == "q") {
-		return p, navigate(screenMenu)
-	}
-	return p, nil
-}
-
-func (p placeholder) View() string {
-	st := p.sess.styles
-	return st.Heading.Render(p.title) + "\n\n" +
-		st.Muted.Render("Coming soon.") + "\n\n" +
-		st.Help.Render("esc back")
 }
 
 // friendlyError turns a backend error into a sentence for the user. The
