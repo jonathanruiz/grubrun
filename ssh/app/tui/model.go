@@ -31,6 +31,12 @@ type screen interface {
 	View() string
 }
 
+// closer is implemented by screens holding resources, like a live
+// connection, that must be released when the user leaves the screen.
+type closer interface {
+	Close()
+}
+
 // navigateMsg asks the root model to switch to another screen. runID is set
 // for screenRun.
 type navigateMsg struct {
@@ -53,6 +59,7 @@ func openRun(runID string) tea.Cmd {
 type backend interface {
 	CreateOrderRun(ctx context.Context, run app.OrderRun) (app.OrderRun, error)
 	GetOrderRun(ctx context.Context, orderID string) (app.OrderRun, error)
+	Subscribe(ctx context.Context, orderID string) (*app.Subscription, error)
 }
 
 // session is state shared by every screen in one SSH session. Screens hold a
@@ -112,6 +119,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 	case navigateMsg:
+		if c, ok := m.current.(closer); ok {
+			c.Close()
+		}
 		m.current = m.screenFor(msg)
 		return m, m.current.Init()
 	}

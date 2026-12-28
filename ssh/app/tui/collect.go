@@ -20,6 +20,24 @@ const loadTimeout = 15 * time.Second
 // runLoadedMsg carries a freshly loaded run.
 type runLoadedMsg struct{ run app.OrderRun }
 
+// subscribedMsg reports that the live connection for a run is open.
+type subscribedMsg struct {
+	runID string
+	sub   *app.Subscription
+}
+
+// runUpdatedMsg carries a live update from sub.
+type runUpdatedMsg struct {
+	sub *app.Subscription
+	run app.OrderRun
+}
+
+// subscriptionEndedMsg reports that sub stopped delivering updates.
+type subscriptionEndedMsg struct {
+	sub *app.Subscription
+	err error
+}
+
 // runLoadFailedMsg reports that loading a run failed.
 type runLoadFailedMsg struct {
 	runID string
@@ -36,26 +54,64 @@ const (
 )
 
 // collectScreen shows one run: who is running it, from where, and the orders
-// collected so far.
+// collected so far, kept up to date over a WebSocket.
 type collectScreen struct {
 	sess  *session
 	runID string
 	phase collectPhase
 	run   app.OrderRun
 	err   error
+
+	// ctx lives as long as the screen; cancel ends the subscription.
+	ctx    context.Context
+	cancel context.CancelFunc
+	sub    *app.Subscription // nil until connected
+	live   bool              // sub is delivering updates
 }
 
 func newCollectScreen(sess *session, runID string) collectScreen {
-	return collectScreen{sess: sess, runID: runID}
+	ctx, cancel := context.WithCancel(sess.ctx)
+	return collectScreen{sess: sess, runID: runID, ctx: ctx, cancel: cancel}
+}
+
+// Close ends the live connection. The root model calls it when the user
+// leaves the screen.
+func (c collectScreen) Close() {
+	c.cancel()
 }
 
 func (c collectScreen) Init() tea.Cmd {
-	return c.load()
+	return c.connect()
+}
+
+// connect returns a command that opens the live connection. The run is
+// loaded once it is open, so no update can slip in between the two.
+func (c collectScreen) connect() tea.Cmd {
+	ctx, api, runID := c.ctx, c.sess.api, c.runID
+	return func() tea.Msg {
+		sub, err := api.Subscribe(ctx, runID)
+		if err != nil {
+			return runLoadFailedMsg{runID: runID, err: err}
+		}
+		return subscribedMsg{runID: runID, sub: sub}
+	}
+}
+
+// waitForUpdate returns a command that delivers sub's next update, or
+// reports that it ended.
+func waitForUpdate(sub *app.Subscription) tea.Cmd {
+	return func() tea.Msg {
+		run, ok := <-sub.Updates()
+		if !ok {
+			return subscriptionEndedMsg{sub: sub, err: sub.Err()}
+		}
+		return runUpdatedMsg{sub: sub, run: run}
+	}
 }
 
 // load returns a command that fetches the run from the server.
 func (c collectScreen) load() tea.Cmd {
-	ctx, api, runID := c.sess.ctx, c.sess.api, c.runID
+	ctx, api, runID := c.ctx, c.sess.api, c.runID
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(ctx, loadTimeout)
 		defer cancel()
@@ -69,9 +125,32 @@ func (c collectScreen) load() tea.Cmd {
 
 func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
+	case subscribedMsg:
+		if msg.runID != c.runID {
+			msg.sub.Close() // a connection for a screen that's gone
+			return c, nil
+		}
+		c.sub, c.live = msg.sub, true
+		return c, tea.Batch(c.load(), waitForUpdate(c.sub))
+
+	case runUpdatedMsg:
+		if msg.sub != c.sub {
+			return c, nil
+		}
+		c.phase, c.run, c.err = collectReady, msg.run, nil
+		return c, waitForUpdate(c.sub)
+
+	case subscriptionEndedMsg:
+		if msg.sub == c.sub {
+			c.live = false
+		}
+
 	case runLoadedMsg:
-		// Ignore results meant for a run this screen isn't showing.
-		if msg.run.OrderId == c.runID {
+		// Ignore results meant for a run this screen isn't showing, and a
+		// load that a live update has already overtaken: orders are only
+		// ever appended, so the run with more orders is the newer one.
+		if msg.run.OrderId == c.runID &&
+			(c.phase != collectReady || len(msg.run.Orders) >= len(c.run.Orders)) {
 			c.phase, c.run, c.err = collectReady, msg.run, nil
 		}
 	case runLoadFailedMsg:
@@ -84,8 +163,11 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 			return c, navigate(screenMenu)
 		case "r":
 			if c.phase == collectFailed {
-				c.phase, c.err = collectLoading, nil
-				return c, c.load()
+				if c.sub != nil {
+					c.sub.Close() // reconnect from scratch
+				}
+				c.phase, c.err, c.sub, c.live = collectLoading, nil, nil, false
+				return c, c.connect()
 			}
 		}
 	}
@@ -95,6 +177,13 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 func (c collectScreen) View() string {
 	st := c.sess.styles
 	heading := st.Heading.Render("Run ") + st.Accent.Render(c.runID)
+	if c.phase == collectReady {
+		if c.live {
+			heading += "  " + st.Success.Render("● live")
+		} else {
+			heading += "  " + st.Muted.Render("○ not live")
+		}
+	}
 
 	switch c.phase {
 	case collectLoading:
