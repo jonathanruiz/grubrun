@@ -112,8 +112,16 @@ Manager, a Cloudflare Tunnel, and so on.
 
 ### Images
 
-Every push to `main` publishes the three images to GitHub Container Registry
-(`.github/workflows/release.yml`), so a server doesn't need to build them.
+Each release publishes the three images to GitHub Container Registry
+(`.github/workflows/release.yml`), so a server doesn't need to build them. A
+release is a version tag; the workflow runs every test first and publishes
+nothing if one fails:
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
+
 Copy `docker-compose.yaml` (and your `.env`) to the server, then:
 
 ```sh
@@ -122,7 +130,7 @@ docker compose up -d
 ```
 
 Run the same two commands to update. `GRUBRUN_TAG` picks the version:
-`latest` (the default, from `main`), a release such as `1.2.0`, or
+`latest` (the default: the newest release), a release such as `1.2.0`, or
 `sha-<commit>`. `docker compose up --build` still builds from source.
 
 ### Settings

@@ -1,19 +1,24 @@
-# Builds the three Docker images and publishes them to GitHub Container
-# Registry, so a server can run Grub Run with `docker compose pull` instead of
-# building it (see "Deploying" in the README).
+# Tests the three parts, then builds their Docker images and publishes them
+# to GitHub Container Registry, so a server can run Grub Run with
+# `docker compose pull` instead of building it (see "Deploying" in the README).
 #
-# Images: ghcr.io/<owner>/grubrun-{server,ssh,client}, tagged
-# - latest and sha-<commit> for every push to main,
-# - 1.2.3, 1.2 and sha-<commit> for a v1.2.3 tag.
+# Runs only when a version is released, not on every push:
+#
+#   git tag v1.2.3 && git push origin v1.2.3
+#
+# or from the Actions tab (Run workflow), which publishes sha-<commit> only.
+#
+# Images: ghcr.io/<owner>/grubrun-{server,ssh,client}, tagged 1.2.3, 1.2,
+# latest and sha-<commit> for a v1.2.3 tag. Nothing is published unless every
+# test passes.
 #
 # Supply chain: every action is pinned to a full commit SHA (Dependabot keeps
-# them current), and only the publish step's token can write packages.
+# them current), and only the publish job's token can write packages.
 
 name: Release
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -22,12 +27,73 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  # Let a running publish finish; a newer push queues behind it.
+  # Let a running publish finish; a newer run queues behind it.
   cancel-in-progress: false
 
 jobs:
+  test-go:
+    name: Test ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The server and the SSH client are separate Go modules.
+        module: [server, ssh]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # Each module's own minimum (server 1.25, ssh 1.26).
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+
+      - name: Test
+        working-directory: ${{ matrix.module }}
+        run: go test ./...
+
+  test-client:
+    name: Test client
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Same major version as the client's Docker build stage.
+          node-version: 26
+
+      # pnpm via corepack, as in client/docker/Dockerfile: the version comes
+      # from package.json's "packageManager" field.
+      - name: Set up pnpm
+        run: npm install --global corepack@0.37.0 && corepack enable
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Test
+        run: pnpm test
+
   publish:
     name: Publish ${{ matrix.service }} image
+    # Build only after every test job passes.
+    needs: [test-go, test-client]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -54,13 +120,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # `latest` follows the newest version tag: metadata-action adds it to
+      # semver tags by default (flavor latest=auto).
       - name: Image tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/grubrun-${{ matrix.service }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-

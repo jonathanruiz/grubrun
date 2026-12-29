@@ -23,10 +23,24 @@
 
 name: Security
 
+# Pull requests and pushes run it only when something that ends up in an
+# image changes, not for docs-only changes. If this workflow is a required
+# status check, remove the pull_request paths: a PR that skips it would wait
+# for the check forever.
 on:
   pull_request:
+    paths:
+      - "server/**"
+      - "ssh/**"
+      - "client/**"
+      - ".github/workflows/security.yml"
   push:
     branches: [main]
+    paths:
+      - "server/**"
+      - "ssh/**"
+      - "client/**"
+      - ".github/workflows/security.yml"
   # New vulnerabilities are published against images that haven't changed,
   # so scan main every week too.
   schedule:
