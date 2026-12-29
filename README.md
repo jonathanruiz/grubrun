@@ -7,16 +7,16 @@ order. Everyone watching the run sees new orders arrive live.
 There are two ways in, and they share the same runs:
 
 - **Web:** a React app in the browser.
-- **SSH:** a terminal app, with nothing to install: `ssh -p 23234 localhost`.
+- **SSH:** a terminal app, with nothing to install: `ssh localhost`.
 
 ## How it fits together
 
 ```mermaid
 flowchart LR
     browser["Browser"]
-    terminal["Terminal<br/><code>ssh -p 23234 host</code>"]
+    terminal["Terminal<br/><code>ssh host</code>"]
     web["Web client<br/>nginx :8080"]
-    ssh["SSH client<br/>Wish + Bubble Tea :23234"]
+    ssh["SSH client<br/>Wish + Bubble Tea :22"]
     server["Server :8000<br/>runs kept in memory"]
 
     web -. "serves the React app" .-> browser
@@ -49,21 +49,34 @@ With Docker, from the repository root:
 docker compose up --build
 ```
 
-| What | Where                    |
-| ---- | ------------------------ |
-| Web  | <http://localhost:8080>  |
-| SSH  | `ssh -p 23234 localhost` |
-| API  | <http://localhost:8000>  |
+| What | Where                   |
+| ---- | ----------------------- |
+| Web  | <http://localhost:8080> |
+| SSH  | `ssh localhost`         |
+| API  | <http://localhost:8000> |
 
 Stop it with `docker compose down`.
+
+SSH is published on port 22. If something on your machine already uses it
+(on a Mac, System Settings → General → Sharing → Remote Login), pick another
+port, and add `-p` to the commands below:
+
+```sh
+SSH_PUBLISH_PORT=2222 docker compose up --build
+ssh -p 2222 localhost
+```
+
+The first time, `ssh` asks you to accept the server's host key. If you've
+used `ssh localhost` for another server before, it warns that the host key
+has changed instead; `ssh-keygen -R localhost` clears the old entry.
 
 ## Trying it out
 
 With the stack running, open two terminals and a browser:
 
-1. In the first terminal, `ssh -p 23234 ada@localhost` and start a run. Note
-   its ID and the web link on the share screen.
-2. In the second, `ssh -p 23234 bo@localhost` and join the run with its ID.
+1. In the first terminal, `ssh ada@localhost` and start a run. Note its ID
+   and the web link on the share screen.
+2. In the second, `ssh bo@localhost` and join the run with its ID.
 3. Add an order as `bo`. It appears on `ada`'s screen right away.
 4. Open the web link in the browser and add an order there. It appears in
    both terminals.
@@ -106,19 +119,32 @@ docker compose cp ssh:/app/.ssh ./ssh-hostkey-backup
 
 ### SSH port
 
-The SSH client listens on port 23234, so people connect with
-`ssh -p 23234 your-host`. To let them type just `ssh your-host`, publish it
-on port 22 instead:
+`docker-compose.yaml` publishes the SSH client on the host's port 22, so
+people connect with just `ssh your-host`. Inside the container it listens on
+23234, an unprivileged port, and needs no extra permissions. To publish it
+on another port, set `SSH_PUBLISH_PORT` (the share hints follow it):
 
-```yaml
-  ssh:
-    ports:
-      - "22:23234"
+```sh
+SSH_PUBLISH_PORT=2222 docker compose up -d
 ```
 
-Port 22 is usually taken by the machine's own SSH server, so move that one
-to another port first, and make sure you can still log in on it before
-switching.
+Before using port 22:
+
+- **On a server (VPS),** port 22 is the machine's own SSH, which you log in
+  with. Move that to another port first, open the new port in the firewall,
+  and **check you can log in on it in a second session before switching**.
+  Otherwise you lock yourself out.
+- **At home,** forward the router's port 22 to the Docker host's published
+  port. The host's own SSH can stay where it is: publish Grub Run on another
+  port (`SSH_PUBLISH_PORT=2222`), forward the router's 22 to it, and set
+  `SSH_PUBLIC_ADDR` to the public name alone (`grubrun.example.com`) so the
+  share hints don't show the inside port.
+- **Give Grub Run its own hostname,** like `grubrun.example.com`. Anyone who
+  has used `ssh` with the machine's usual name before gets a "host key
+  changed" warning, because Grub Run has a different host key.
+- **Expect bots.** Port 22 gets constant automated connection attempts. The
+  per-IP connection limits and timeouts (see the settings below) keep them
+  cheap, but the `ssh` logs will be noisier than on 23234.
 
 ### SSH client settings
 
@@ -129,9 +155,9 @@ share hints after starting a run, so they must be public addresses.
 | ------------------- | ----------------------- | ------------------------------------------------------------------ |
 | `GRUBRUN_API_URL`   | `http://localhost:8000` | The server, as the SSH container reaches it (`http://server:8000`) |
 | `SSH_HOST`          | `0.0.0.0`               | Leave as is                                                        |
-| `SSH_PORT`          | `23234`                 | Leave as is; change the published port instead                     |
+| `SSH_PORT`          | `23234`                 | Leave as is; change the published port with `SSH_PUBLISH_PORT`     |
 | `SSH_HOST_KEY_PATH` | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                |
-| `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com:23234`, or just `grubrun.example.com` on port 22 |
+| `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com` on port 22, or `grubrun.example.com:2222`. `docker-compose.yaml` sets `localhost:${SSH_PUBLISH_PORT:-22}` |
 | `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`    |
 | `SSH_HANDSHAKE_TIMEOUT` | `30s`               | Leave as is: drops connections that never finish the SSH handshake |
 | `SSH_IDLE_TIMEOUT`  | `30m`                   | How long a session with no traffic stays open                     |

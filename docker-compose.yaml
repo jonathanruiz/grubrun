@@ -1,7 +1,7 @@
 # Runs the whole Grub Run stack locally:
 #
 #   web:  http://localhost:8080
-#   ssh:  ssh -p 23234 localhost
+#   ssh:  ssh localhost      (port 22; set SSH_PUBLISH_PORT to change it)
 #   api:  http://localhost:8000
 #
 # Start it with `docker compose up --build`.
@@ -69,13 +69,17 @@ services:
       context: ssh
       dockerfile: docker/Dockerfile
     ports:
-      - "23234:23234"
+      # Published on the host's port 22 so people can just `ssh <host>`. The
+      # container keeps listening on 23234, so it needs no privileges to bind
+      # a low port. If 22 is taken (by the machine's own sshd), set
+      # SSH_PUBLISH_PORT, e.g. `SSH_PUBLISH_PORT=2222 docker compose up`.
+      - "${SSH_PUBLISH_PORT:-22}:23234"
     environment:
       # The backend, over the compose network.
       GRUBRUN_API_URL: http://server:8000
       # Shown in share hints after creating a run; they must be addresses
       # people can reach, not compose service names.
-      SSH_PUBLIC_ADDR: localhost:23234
+      SSH_PUBLIC_ADDR: localhost:${SSH_PUBLISH_PORT:-22}
       GRUBRUN_WEB_URL: http://localhost:8080
     volumes:
       # Keep the SSH host key across container rebuilds and recreates.

@@ -1,9 +1,10 @@
 # Grub Run over SSH
 
-A terminal client for Grub Run that anyone can use with nothing but `ssh`:
+A terminal client for Grub Run that anyone can use with nothing but `ssh`.
+With the Docker stack running (see the [root README](../README.md)):
 
 ```sh
-ssh -p 23234 localhost
+ssh localhost
 ```
 
 It does everything the web client does: start a run, join one by its ID,
@@ -34,6 +35,9 @@ cd ssh && go run .
 # terminal 3
 ssh -p 23234 localhost
 ```
+
+`go run .` listens on port 23234 directly, hence the `-p`. The Docker stack
+publishes it on port 22 instead, where plain `ssh localhost` works.
 
 The first start generates an SSH host key in `ssh/.ssh/` (git ignores it).
 To use the web client alongside it, run `pnpm dev` in `client/` as usual.
