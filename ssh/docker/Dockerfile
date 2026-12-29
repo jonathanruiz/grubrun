@@ -54,4 +54,10 @@ ENV SSH_HOST=0.0.0.0 \
 
 EXPOSE 23234
 
+# Connects to the SSH port and waits for the server's SSH version line. Each
+# check counts against the per-IP connection limit for 127.0.0.1, so it runs
+# only twice a minute once started.
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 --start-period=5s --start-interval=1s \
+    CMD ["/app/grubrun-ssh", "healthcheck"]
+
 ENTRYPOINT ["/app/grubrun-ssh"]

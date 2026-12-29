@@ -5,7 +5,7 @@
 #
 # Not covered: the Trivy image in .github/workflows/security.yml (Dependabot
 # doesn't update images referenced in workflow steps). Bump it by hand after
-# verifying its signature; see the README's Security section.
+# verifying its signature; the steps are in that workflow's top comment.
 
 version: 2
 

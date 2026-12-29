@@ -7,8 +7,17 @@
 #   (CVE-2026-33634), which is why this workflow doesn't use them.
 # - The Trivy image digest below is aquasec/trivy:0.77.0, whose cosign
 #   signature was verified to come from aquasecurity/trivy's release
-#   workflow on the v0.77.0 tag. Verify again before bumping it (see the
-#   README's Security section).
+#   workflow on the v0.77.0 tag. Dependabot doesn't update it, so bump it by
+#   hand, and verify the new image the same way first:
+#
+#     VERSION=0.78.0   # the new version
+#     DIGEST=$(docker buildx imagetools inspect "aquasec/trivy:$VERSION" | awk '/^Digest:/ {print $2}')
+#     docker run --rm ghcr.io/sigstore/cosign/cosign:latest verify "aquasec/trivy@$DIGEST" \
+#       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#       --certificate-identity-regexp "^https://github.com/aquasecurity/trivy/\.github/workflows/[^@]+@refs/tags/v${VERSION//./\\.}\$"
+#
+#   If it verifies, set TRIVY_IMAGE to aquasec/trivy:$VERSION@$DIGEST and
+#   update the version in this comment.
 # - The token can only read the repository, plus upload results to the
 #   Security tab (code scanning) in the image-scan job.
 
