@@ -29,6 +29,9 @@ FROM nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377
 
 # SPA routing config (falls back to index.html for client-side routes).
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+# Security headers, included by each location in nginx.conf. Kept out of
+# conf.d, which nginx loads at the http level.
+COPY docker/security-headers.conf /etc/nginx/snippets/security-headers.conf
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
