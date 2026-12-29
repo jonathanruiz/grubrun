@@ -12,6 +12,7 @@ var configEnvVars = []string{
 	"SSH_HOST", "SSH_PORT", "SSH_HOST_KEY_PATH", "GRUBRUN_API_URL",
 	"SSH_PUBLIC_ADDR", "GRUBRUN_WEB_URL",
 	"SSH_HANDSHAKE_TIMEOUT", "SSH_IDLE_TIMEOUT", "SSH_MAX_TIMEOUT",
+	"SSH_CONN_RATE_PER_MINUTE", "SSH_CONN_BURST", "SSH_MAX_CONNS_PER_IP",
 }
 
 // clearConfigEnv blanks every config variable for the duration of the test so
@@ -37,6 +38,10 @@ func TestLoadConfigDefaults(t *testing.T) {
 		HandshakeTimeout: 30 * time.Second,
 		IdleTimeout:      30 * time.Minute,
 		MaxTimeout:       4 * time.Hour,
+
+		ConnRatePerMinute: 10,
+		ConnBurst:         10,
+		MaxConnsPerIP:     20,
 	}
 
 	if got != want {
@@ -55,6 +60,9 @@ func TestLoadConfigEnvOverrides(t *testing.T) {
 	t.Setenv("SSH_HANDSHAKE_TIMEOUT", "10s")
 	t.Setenv("SSH_IDLE_TIMEOUT", "5m")
 	t.Setenv("SSH_MAX_TIMEOUT", "1h30m")
+	t.Setenv("SSH_CONN_RATE_PER_MINUTE", "30")
+	t.Setenv("SSH_CONN_BURST", "5")
+	t.Setenv("SSH_MAX_CONNS_PER_IP", "0")
 
 	got := app.LoadConfig()
 	want := app.Config{
@@ -69,6 +77,10 @@ func TestLoadConfigEnvOverrides(t *testing.T) {
 		HandshakeTimeout: 10 * time.Second,
 		IdleTimeout:      5 * time.Minute,
 		MaxTimeout:       90 * time.Minute,
+
+		ConnRatePerMinute: 30,
+		ConnBurst:         5,
+		MaxConnsPerIP:     0,
 	}
 
 	if got != want {
@@ -114,6 +126,29 @@ func TestLoadConfigTimeouts(t *testing.T) {
 
 			if got := app.LoadConfig().IdleTimeout; got != tt.want {
 				t.Fatalf("IdleTimeout = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfigConnLimits(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  int
+	}{
+		{"zero turns the limit off", "0", 0},
+		{"invalid falls back to the default", "lots", app.DefaultMaxConnsPerIP},
+		{"negative falls back to the default", "-1", app.DefaultMaxConnsPerIP},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv("SSH_MAX_CONNS_PER_IP", tt.value)
+
+			if got := app.LoadConfig().MaxConnsPerIP; got != tt.want {
+				t.Fatalf("MaxConnsPerIP = %d, want %d", got, tt.want)
 			}
 		})
 	}

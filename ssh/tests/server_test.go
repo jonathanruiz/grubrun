@@ -23,18 +23,17 @@ func (m quietModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return m, nil }
 func (quietModel) View() tea.View                        { return tea.NewView("hi") }
 
 // startSSHServer runs the real SSH server (app.NewServer) on a random local
-// port with the given timeouts and returns its address.
-func startSSHServer(t *testing.T, handshake, idle, max time.Duration) string {
+// port and returns its address. Every timeout and limit is off unless set
+// changes it.
+func startSSHServer(t *testing.T, set func(*app.Config)) string {
 	t.Helper()
 	cfg := app.Config{
-		Host:             "127.0.0.1",
-		Port:             "0",
-		HostKeyPath:      filepath.Join(t.TempDir(), "id_ed25519"),
-		APIURL:           "http://127.0.0.1:1", // unused by quietModel
-		HandshakeTimeout: handshake,
-		IdleTimeout:      idle,
-		MaxTimeout:       max,
+		Host:        "127.0.0.1",
+		Port:        "0",
+		HostKeyPath: filepath.Join(t.TempDir(), "id_ed25519"),
+		APIURL:      "http://127.0.0.1:1", // unused by quietModel
 	}
+	set(&cfg)
 	srv, err := app.NewServer(cfg, func(context.Context, string, *app.Client, app.Config) tea.Model {
 		return quietModel{}
 	})
@@ -51,16 +50,22 @@ func startSSHServer(t *testing.T, handshake, idle, max time.Duration) string {
 	return l.Addr().String()
 }
 
+// dialSSH connects as an SSH client, returning the error if the server
+// refuses.
+func dialSSH(addr string) (*gossh.Client, error) {
+	return gossh.Dial("tcp", addr, &gossh.ClientConfig{
+		User:            "ada",
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+}
+
 // openSession connects as an SSH client and starts a shell with a PTY (the
 // server rejects sessions without one), discarding its output. It returns
 // the client connection and a channel closed when the session ends.
 func openSession(t *testing.T, addr string) (*gossh.Client, <-chan struct{}) {
 	t.Helper()
-	client, err := gossh.Dial("tcp", addr, &gossh.ClientConfig{
-		User:            "ada",
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
-		Timeout:         5 * time.Second,
-	})
+	client, err := dialSSH(addr)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -102,7 +107,7 @@ func waitEnded(t *testing.T, ended <-chan struct{}, start time.Time, min, max ti
 
 // A connection that never starts the SSH handshake is dropped.
 func TestSSHServerDropsStalledHandshake(t *testing.T) {
-	addr := startSSHServer(t, 300*time.Millisecond, 0, 0)
+	addr := startSSHServer(t, func(c *app.Config) { c.HandshakeTimeout = 300 * time.Millisecond })
 
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -123,7 +128,7 @@ func TestSSHServerDropsStalledHandshake(t *testing.T) {
 
 // A session with no traffic either way is closed after the idle timeout.
 func TestSSHServerClosesIdleSession(t *testing.T) {
-	addr := startSSHServer(t, 0, 500*time.Millisecond, 0)
+	addr := startSSHServer(t, func(c *app.Config) { c.IdleTimeout = 500 * time.Millisecond })
 
 	start := time.Now()
 	_, ended := openSession(t, addr)
@@ -133,7 +138,10 @@ func TestSSHServerClosesIdleSession(t *testing.T) {
 // A busy session is still closed at the max timeout: traffic resets the idle
 // timer but not this one.
 func TestSSHServerClosesSessionAtMaxTimeout(t *testing.T) {
-	addr := startSSHServer(t, 0, 300*time.Millisecond, 1200*time.Millisecond)
+	addr := startSSHServer(t, func(c *app.Config) {
+		c.IdleTimeout = 300 * time.Millisecond
+		c.MaxTimeout = 1200 * time.Millisecond
+	})
 
 	start := time.Now()
 	client, ended := openSession(t, addr)
@@ -155,4 +163,54 @@ func TestSSHServerClosesSessionAtMaxTimeout(t *testing.T) {
 
 	// Outlives several idle timeouts, then ends at the max.
 	waitEnded(t, ended, start, time.Second, 5*time.Second)
+}
+
+// Connections past an IP's burst are closed before the handshake.
+func TestSSHServerRateLimitsConnections(t *testing.T) {
+	addr := startSSHServer(t, func(c *app.Config) {
+		c.ConnRatePerMinute = 1
+		c.ConnBurst = 2
+	})
+
+	for i := range 2 {
+		client, err := dialSSH(addr)
+		if err != nil {
+			t.Fatalf("connection %d within the burst failed: %v", i+1, err)
+		}
+		client.Close()
+	}
+	if client, err := dialSSH(addr); err == nil {
+		client.Close()
+		t.Fatal("connection past the burst succeeded")
+	}
+}
+
+// An IP can't hold more than MaxConnsPerIP connections open; closing one
+// frees a slot.
+func TestSSHServerCapsOpenConnectionsPerIP(t *testing.T) {
+	addr := startSSHServer(t, func(c *app.Config) { c.MaxConnsPerIP = 1 })
+
+	first, err := dialSSH(addr)
+	if err != nil {
+		t.Fatalf("first connection failed: %v", err)
+	}
+	if client, err := dialSSH(addr); err == nil {
+		client.Close()
+		t.Fatal("second open connection succeeded")
+	}
+
+	first.Close()
+	// The server notices the close asynchronously.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		client, err := dialSSH(addr)
+		if err == nil {
+			client.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("connection still refused after the first closed: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }

@@ -44,6 +44,7 @@ func NewServer(cfg Config, newModel ModelFunc) (*ssh.Server, error) {
 		withHandshakeTimeout(cfg.HandshakeTimeout),
 		wish.WithIdleTimeout(cfg.IdleTimeout),
 		wish.WithMaxTimeout(cfg.MaxTimeout),
+		withConnLimiter(NewConnLimiter(cfg.ConnRatePerMinute, cfg.ConnBurst, cfg.MaxConnsPerIP)),
 		// Middleware runs last-to-first: logging wraps activeterm, which
 		// wraps the Bubble Tea program.
 		wish.WithMiddleware(
@@ -79,7 +80,8 @@ func Run(newModel ModelFunc) {
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 
 	log.Info("SSH server started", "addr", cfg.Addr(), "api", cfg.APIURL,
-		"handshake_timeout", cfg.HandshakeTimeout, "idle_timeout", cfg.IdleTimeout, "max_timeout", cfg.MaxTimeout)
+		"handshake_timeout", cfg.HandshakeTimeout, "idle_timeout", cfg.IdleTimeout, "max_timeout", cfg.MaxTimeout,
+		"conn_rate_per_minute", cfg.ConnRatePerMinute, "conn_burst", cfg.ConnBurst, "max_conns_per_ip", cfg.MaxConnsPerIP)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 			log.Error("SSH server stopped", "error", err)
