@@ -26,6 +26,10 @@ type ConnectionPool struct {
 	// WriteWait is how long a single write may take, so one slow client
 	// can't stall the broadcast to everyone else.
 	WriteWait time.Duration
+
+	// Origins are the browser origins allowed to connect. Connections
+	// without an Origin header (non-browser clients) are always allowed.
+	Origins AllowedOrigins
 }
 
 // NewConnectionPool returns a ConnectionPool with an initialized clients map
@@ -44,22 +48,24 @@ func NewConnectionPool() *ConnectionPool {
 // client's connection (close code 1009, message too big).
 const MaxMessageSize = 4096
 
-// Takes a normal HTTP connection and upgrades it to a WebSocket connection.
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	// TODO: Add a function that checks the origin of the request is from a trusted domain for production.
-	// This is a function that allows us to specify which origins are allowed to access our WebSocket.
-	CheckOrigin: func(r *http.Request) bool {
-		// Set to true for development purposes
-		return true
-	},
+// upgrader returns the Upgrader that turns a normal HTTP connection into a
+// WebSocket connection, refusing (403) browser origins not in pool.Origins.
+// Without this, any website a user visits could open a WebSocket to the
+// server from their browser.
+func (pool *ConnectionPool) upgrader() *websocket.Upgrader {
+	return &websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		CheckOrigin: func(r *http.Request) bool {
+			return pool.Origins.Allows(r.Header.Get("Origin"))
+		},
+	}
 }
 
 // HandleConnections handles WebSocket connections.
 func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Request, orders map[string]OrderRun) {
 	// Upgrade initial GET request to a WebSocket
-	ws, err := upgrader.Upgrade(w, r, nil)
+	ws, err := pool.upgrader().Upgrade(w, r, nil)
 	if err != nil {
 		// The upgrade failed, so ws is nil; bail out before using it.
 		log.Error(err)

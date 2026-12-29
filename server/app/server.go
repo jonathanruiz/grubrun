@@ -5,6 +5,7 @@ package app
 
 import (
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/charmbracelet/log"
@@ -35,14 +36,22 @@ func NewHTTPServer(addr string, handler http.Handler) *http.Server {
 // Run wires up the routes and starts the HTTP server on port 8000. It blocks
 // until the server exits.
 func Run() {
+	// Browser origins allowed to use the API and WebSocket.
+	originList := os.Getenv("ALLOWED_ORIGINS")
+	if originList == "" {
+		originList = DefaultAllowedOrigins
+	}
+	origins := ParseAllowedOrigins(originList)
+
 	// Initialize a new connection pool
 	pool := NewConnectionPool()
+	pool.Origins = origins
 
 	// Stores the orders that have been created.
 	var orders = make(map[string]OrderRun)
 
 	// Print a message to the console once the application starts
-	log.Info("HTTP server started on port 8000")
+	log.Info("HTTP server started on port 8000", "allowed_origins", originList)
 
 	// Configure websocket route
 	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +70,6 @@ func Run() {
 
 	// Start the server on port 8000, wrapping all routes with the CORS
 	// middleware, and log any errors
-	server := NewHTTPServer(":8000", CorsMiddleware(http.DefaultServeMux))
+	server := NewHTTPServer(":8000", CorsMiddleware(origins, http.DefaultServeMux))
 	log.Fatal(server.ListenAndServe())
 }

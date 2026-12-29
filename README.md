@@ -137,6 +137,21 @@ share hints after starting a run, so they must be public addresses.
 If `SSH_PUBLIC_ADDR` or `GRUBRUN_WEB_URL` is unset, that share hint is hidden
 rather than shown wrong.
 
+### Server settings
+
+Set this on the `server` service.
+
+| Variable          | Default                                       | Set it to                                                         |
+| ----------------- | --------------------------------------------- | ----------------------------------------------------------------- |
+| `ALLOWED_ORIGINS` | `http://localhost:8080,http://localhost:5173` | The web client's public origin(s), comma-separated, e.g. `https://grubrun.example.com` |
+
+Browsers send an `Origin` header with API calls and WebSocket connections.
+The server refuses (403) any origin not in this list, so other websites can't
+use it through a visitor's browser. Clients that send no `Origin`, like the
+SSH client and `curl`, aren't affected. An origin is scheme, host and port,
+exactly as the browser's address bar shows it: `http://127.0.0.1:8080` is a
+different origin from `http://localhost:8080`.
+
 ### Known limits
 
 - **Runs live in memory.** Restarting or redeploying the server clears every
@@ -149,5 +164,4 @@ rather than shown wrong.
   needs those made configurable first. The SSH client doesn't have this
   problem; it reaches the server over the Docker network.
 - **There is no authentication.** Anyone who can reach the server can start
-  or join a run, on the web or over SSH, under any name. The server also
-  accepts requests from any origin (CORS and WebSocket).
+  or join a run, on the web or over SSH, under any name.

@@ -238,3 +238,26 @@ func TestWebSocketRejectsOrdersWhenRunIsFull(t *testing.T) {
 		t.Fatalf("got a broadcast past the max: %d orders", len(extra["abc12"].Orders))
 	}
 }
+
+// Browsers send an Origin header with the WebSocket handshake; only listed
+// origins may connect. Non-browser clients send none and are allowed (the
+// other WebSocket tests dial without one).
+func TestWebSocketChecksOrigin(t *testing.T) {
+	pool := app.NewConnectionPool()
+	pool.Origins = app.ParseAllowedOrigins("http://localhost:8080")
+	url := startWSServer(t, pool, newOrders(), 0)
+
+	conn, _, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": {"http://localhost:8080"}})
+	if err != nil {
+		t.Fatalf("allowed origin was refused: %v", err)
+	}
+	conn.Close()
+
+	_, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Origin": {"https://evil.example"}})
+	if err == nil {
+		t.Fatal("expected a disallowed origin to be refused")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected status %d, got %v", http.StatusForbidden, resp)
+	}
+}
