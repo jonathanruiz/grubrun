@@ -30,6 +30,11 @@ RUN mkdir -p /out/.ssh
 # keeps it current. Debug with `docker debug <container>` (there is no sh).
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS run
 
+# OCI metadata, shown by `docker inspect` and registries.
+LABEL org.opencontainers.image.title="grubrun-ssh" \
+      org.opencontainers.image.description="Grub Run SSH client (Wish + Bubble Tea)" \
+      org.opencontainers.image.source="https://github.com/jonathanruiz/grubrun"
+
 WORKDIR /app
 
 # The host key directory, owned by the runtime user so Wish can write the key

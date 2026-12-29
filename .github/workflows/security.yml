@@ -12,7 +12,7 @@
 #
 #     VERSION=0.78.0   # the new version
 #     DIGEST=$(docker buildx imagetools inspect "aquasec/trivy:$VERSION" | awk '/^Digest:/ {print $2}')
-#     docker run --rm ghcr.io/sigstore/cosign/cosign:latest verify "aquasec/trivy@$DIGEST" \
+#     docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.7 verify "aquasec/trivy@$DIGEST" \
 #       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #       --certificate-identity-regexp "^https://github.com/aquasecurity/trivy/\.github/workflows/[^@]+@refs/tags/v${VERSION//./\\.}\$"
 #
@@ -68,6 +68,14 @@ jobs:
           SERVICE: ${{ matrix.service }}
         run: docker build --file "$SERVICE/docker/Dockerfile" --tag "grubrun-$SERVICE:scan" "$SERVICE"
 
+      # Trivy scans the image from a tarball, so its container never gets the
+      # Docker socket. A socket mounted :ro still allows every API call,
+      # which is as good as root on the runner.
+      - name: Export image
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: docker save --output "$RUNNER_TEMP/image.tar" "grubrun-$SERVICE:scan"
+
       # Every finding, any severity, for the Security tab. Both scans share
       # a cache, so the second reuses the vulnerability database and the
       # image analysis.
@@ -77,7 +85,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/trivy-cache"
           docker run --rm \
-            --volume /var/run/docker.sock:/var/run/docker.sock:ro \
+            --volume "$RUNNER_TEMP/image.tar:/image.tar:ro" \
             --volume "$RUNNER_TEMP/trivy-cache:/root/.cache" \
             --volume "$GITHUB_WORKSPACE:/out" \
             "$TRIVY_IMAGE" image \
@@ -85,7 +93,7 @@ jobs:
             --format sarif \
             --output "/out/trivy-$SERVICE.sarif" \
             --no-progress \
-            "grubrun-$SERVICE:scan"
+            --input /image.tar
 
       # Fails the job on HIGH or CRITICAL vulnerabilities that have a fix
       # available. Unfixed ones are left out: there is nothing to upgrade to.
@@ -94,7 +102,7 @@ jobs:
           SERVICE: ${{ matrix.service }}
         run: |
           docker run --rm \
-            --volume /var/run/docker.sock:/var/run/docker.sock:ro \
+            --volume "$RUNNER_TEMP/image.tar:/image.tar:ro" \
             --volume "$RUNNER_TEMP/trivy-cache:/root/.cache" \
             "$TRIVY_IMAGE" image \
             --scanners vuln \
@@ -102,7 +110,7 @@ jobs:
             --ignore-unfixed \
             --exit-code 1 \
             --no-progress \
-            "grubrun-$SERVICE:scan"
+            --input /image.tar
 
       # Runs even when the gate fails, so the findings show up in Security >
       # Code scanning. Each image gets its own category, or the three uploads

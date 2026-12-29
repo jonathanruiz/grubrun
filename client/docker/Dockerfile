@@ -29,6 +29,18 @@ RUN pnpm build
 # static site doesn't use. Pinned by digest; Dependabot keeps it current.
 FROM nginxinc/nginx-unprivileged:alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7 AS run
 
+# OCI metadata, shown by `docker inspect` and registries. The base image sets
+# its own licenses, version, revision, created and url, which describe nginx,
+# not this image, so they are overridden or cleared.
+LABEL org.opencontainers.image.title="grubrun-client" \
+      org.opencontainers.image.description="Grub Run web client, served by nginx" \
+      org.opencontainers.image.source="https://github.com/jonathanruiz/grubrun" \
+      org.opencontainers.image.url="https://github.com/jonathanruiz/grubrun" \
+      org.opencontainers.image.licenses="" \
+      org.opencontainers.image.version="" \
+      org.opencontainers.image.revision="" \
+      org.opencontainers.image.created=""
+
 # Upstream rebuilds this image only every few weeks, so pull in Alpine's
 # security fixes released since. The only step that runs as root.
 USER root

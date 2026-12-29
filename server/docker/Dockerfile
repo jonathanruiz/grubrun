@@ -27,6 +27,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # keeps it current. Debug with `docker debug <container>` (there is no sh).
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS run
 
+# OCI metadata, shown by `docker inspect` and registries.
+LABEL org.opencontainers.image.title="grubrun-server" \
+      org.opencontainers.image.description="Grub Run HTTP/WebSocket API server" \
+      org.opencontainers.image.source="https://github.com/jonathanruiz/grubrun"
+
 WORKDIR /app
 
 COPY --from=build /out/grubrun /app/grubrun

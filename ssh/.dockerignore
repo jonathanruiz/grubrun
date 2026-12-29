@@ -20,3 +20,7 @@ tests
 .git
 .gitignore
 .DS_Store
+
+# Local env files. Build config comes from compose or build args, never
+# from files that happen to sit in the working tree.
+.env*

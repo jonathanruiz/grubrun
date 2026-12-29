@@ -202,6 +202,25 @@ SSH client and `curl`, aren't affected. An origin is scheme, host and port,
 exactly as the browser's address bar shows it: `http://127.0.0.1:8080` is a
 different origin from `http://localhost:8080`.
 
+### Host
+
+`docker-compose.yaml` already hardens the containers: they run as non-root
+users with no Linux capabilities, read-only filesystems, and memory, CPU and
+process limits. The rest is up to the machine they run on:
+
+- **Keep the host patched.** Containers share the host's kernel, so a kernel
+  bug can let one escape. Install OS and Docker Engine updates regularly, for
+  example with unattended upgrades.
+- **Consider rootless Docker.** It runs the Docker daemon itself as an
+  ordinary user, so even an escape doesn't get root on the host. Rootless
+  Docker can't publish ports below 1024, port 22 included. Either publish on
+  a higher port (`SSH_PUBLISH_PORT=2222`, forwarding 22 to it at the router
+  or firewall), or allow it with
+  `sudo sysctl net.ipv4.ip_unprivileged_port_start=22` (persist it in
+  `/etc/sysctl.d/`).
+- **Don't expose the Docker socket.** Don't open the daemon to the network
+  (`-H tcp://…`), and don't mount `/var/run/docker.sock` into any container.
+
 ### Known limits
 
 - **Runs live in memory.** Restarting or redeploying the server clears every
