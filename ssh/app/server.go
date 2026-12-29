@@ -27,11 +27,10 @@ const shutdownTimeout = 30 * time.Second
 // this package for the API client.
 type ModelFunc func(ctx context.Context, user string, client *Client, cfg Config) tea.Model
 
-// Run starts the SSH server using settings from the environment, serving the
-// model newModel builds to each session. It blocks until the process receives
-// SIGINT or SIGTERM, then shuts down gracefully.
-func Run(newModel ModelFunc) {
-	cfg := LoadConfig()
+// NewServer builds the SSH server for cfg, serving the model newModel builds
+// to each session. The caller starts it (ListenAndServe, or Serve with its
+// own listener in tests).
+func NewServer(cfg Config, newModel ModelFunc) (*ssh.Server, error) {
 	client := NewClient(cfg.APIURL)
 
 	// Wish calls this for every new session.
@@ -39,9 +38,12 @@ func Run(newModel ModelFunc) {
 		return newModel(sess.Context(), sess.User(), client, cfg), nil
 	}
 
-	srv, err := wish.NewServer(
+	return wish.NewServer(
 		wish.WithAddress(cfg.Addr()),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
+		withHandshakeTimeout(cfg.HandshakeTimeout),
+		wish.WithIdleTimeout(cfg.IdleTimeout),
+		wish.WithMaxTimeout(cfg.MaxTimeout),
 		// Middleware runs last-to-first: logging wraps activeterm, which
 		// wraps the Bubble Tea program.
 		wish.WithMiddleware(
@@ -50,6 +52,24 @@ func Run(newModel ModelFunc) {
 			logging.StructuredMiddleware(),
 		),
 	)
+}
+
+// withHandshakeTimeout sets ssh.Server.HandshakeTimeout, which Wish has no
+// option for.
+func withHandshakeTimeout(d time.Duration) ssh.Option {
+	return func(s *ssh.Server) error {
+		s.HandshakeTimeout = d
+		return nil
+	}
+}
+
+// Run starts the SSH server using settings from the environment, serving the
+// model newModel builds to each session. It blocks until the process receives
+// SIGINT or SIGTERM, then shuts down gracefully.
+func Run(newModel ModelFunc) {
+	cfg := LoadConfig()
+
+	srv, err := NewServer(cfg, newModel)
 	if err != nil {
 		log.Fatal("could not create SSH server", "error", err)
 	}
@@ -58,7 +78,8 @@ func Run(newModel ModelFunc) {
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 
-	log.Info("SSH server started", "addr", cfg.Addr(), "api", cfg.APIURL)
+	log.Info("SSH server started", "addr", cfg.Addr(), "api", cfg.APIURL,
+		"handshake_timeout", cfg.HandshakeTimeout, "idle_timeout", cfg.IdleTimeout, "max_timeout", cfg.MaxTimeout)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 			log.Error("SSH server stopped", "error", err)

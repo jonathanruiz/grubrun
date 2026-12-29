@@ -133,9 +133,17 @@ share hints after starting a run, so they must be public addresses.
 | `SSH_HOST_KEY_PATH` | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                |
 | `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com:23234`, or just `grubrun.example.com` on port 22 |
 | `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`    |
+| `SSH_HANDSHAKE_TIMEOUT` | `30s`               | Leave as is: drops connections that never finish the SSH handshake |
+| `SSH_IDLE_TIMEOUT`  | `30m`                   | How long a session with no traffic stays open                     |
+| `SSH_MAX_TIMEOUT`   | `4h`                    | The longest any session stays open, busy or not                   |
 
 If `SSH_PUBLIC_ADDR` or `GRUBRUN_WEB_URL` is unset, that share hint is hidden
 rather than shown wrong.
+
+The timeouts are Go durations (`90s`, `15m`, `2h`); `0` turns one off, and an
+invalid value is logged and replaced by the default. Keystrokes, live order
+updates and the client's SSH keepalives (`ServerAliveInterval`) all count as
+traffic, so a session kept busy by them only closes at `SSH_MAX_TIMEOUT`.
 
 ### Server settings
 
