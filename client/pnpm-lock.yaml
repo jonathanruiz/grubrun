@@ -35,8 +35,8 @@ devDependencies:
     specifier: ^10.4.2
     version: 10.4.2
   '@testing-library/jest-dom':
-    specifier: ^7.0.0
-    version: 7.0.0(@testing-library/dom@10.4.2)
+    specifier: ^7.0.1
+    version: 7.0.1(@testing-library/dom@10.4.2)(vitest@4.1.10)
   '@testing-library/react':
     specifier: ^16.3.3
     version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0)(@types/react@19.3.4)(react-dom@19.3.1)(react@19.3.1)
@@ -853,11 +853,15 @@ packages:
       pretty-format: 27.5.1
     dev: true
 
-  /@testing-library/jest-dom@7.0.0(@testing-library/dom@10.4.2):
-    resolution: {integrity: sha512-HKAH9C6mBo5yBG6yRO5i43L2iisencAo5z+o5P/saHUoY+miC5ivXRxHBJcFyB5ypPNxHJdK3BoF/3O4DIptMg==}
+  /@testing-library/jest-dom@7.0.1(@testing-library/dom@10.4.2)(vitest@4.1.10):
+    resolution: {integrity: sha512-oMDTC3oA+6CXSO2JZnvOI7CA6oVub6kij5ggk9ohwye5slmkwxYDXcPOVxgMw/RQlticjtO0C1RZkR97HgrWMw==}
     engines: {node: '>=22', npm: '>=6', yarn: '>=1'}
     peerDependencies:
       '@testing-library/dom': '>=10 <11'
+      vitest: '>= 0.32'
+    peerDependenciesMeta:
+      vitest:
+        optional: true
     dependencies:
       '@adobe/css-tools': 4.5.0
       '@testing-library/dom': 10.4.2
@@ -866,6 +870,7 @@ packages:
       dom-accessibility-api: 0.6.3
       picocolors: 1.1.1
       redent: 3.0.0
+      vitest: 4.1.10(jsdom@29.1.1)(vite@8.4.5)
     dev: true
 
   /@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0)(@types/react@19.3.4)(react-dom@19.3.1)(react@19.3.1):
