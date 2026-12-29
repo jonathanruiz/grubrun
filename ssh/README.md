@@ -59,6 +59,22 @@ The run view shows `● live` while connected. If the connection drops, it
 shows `○ reconnecting…` and retries on its own (1s, 2s, 4s, 8s, then every
 10s), reloading the run when it is back so nothing is missed.
 
+## Settings
+
+Set by environment variable. `docker-compose.yaml` and
+[`.env.example`](../.env.example) cover the ones a deployment needs to set
+(`SSH_PUBLIC_ADDR`, `GRUBRUN_WEB_URL`, `SSH_PUBLISH_PORT`). The rest have
+sensible defaults:
+
+| Variable                   | Default | What it controls                                           |
+| -------------------------- | ------- | ---------------------------------------------------------- |
+| `SSH_IDLE_TIMEOUT`         | `30m`   | How long a session with no traffic stays open              |
+| `SSH_MAX_TIMEOUT`          | `4h`    | The longest any session stays open, busy or not            |
+| `SSH_HANDSHAKE_TIMEOUT`    | `30s`   | Drops connections that never finish the SSH handshake      |
+| `SSH_CONN_RATE_PER_MINUTE` | `10`    | New connections one IP may open per minute, on average     |
+| `SSH_CONN_BURST`           | `10`    | New connections one IP may open at once before rate limits |
+| `SSH_MAX_CONNS_PER_IP`     | `20`    | Connections one IP may have open together                  |
+
 ## Testing
 
 ```sh

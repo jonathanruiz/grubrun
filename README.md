@@ -70,9 +70,8 @@ SSH_PUBLISH_PORT=2222 docker compose up --build
 ssh -p 2222 localhost
 ```
 
-The first time, `ssh` asks you to accept the server's host key. If you've
-used `ssh localhost` for another server before, it warns that the host key
-has changed instead; `ssh-keygen -R localhost` clears the old entry.
+If `ssh` warns that the host key has changed, `ssh-keygen -R localhost`
+clears the old entry.
 
 ## Developing
 
@@ -112,9 +111,10 @@ docker compose up -d
 
 ### Settings
 
-Put deployment settings in a `.env` file next to `docker-compose.yaml`;
-compose reads it automatically, and git ignores it. Start from
-[`.env.example`](.env.example). For a site at `grubrun.example.com`:
+Copy [`.env.example`](.env.example) to `.env` next to `docker-compose.yaml`
+and set your public addresses; compose reads it automatically, and git
+ignores it. Each variable is explained there. For a site at
+`grubrun.example.com`:
 
 ```sh
 ALLOWED_ORIGINS=https://grubrun.example.com
@@ -138,89 +138,22 @@ it, and have the proxy:
 - **Allow WebSocket upgrades** on `/ws`. Traefik and Caddy do this by
   default; with nginx, set the `Upgrade` and `Connection` headers.
 
-Then set `ALLOWED_ORIGINS` (see [Server settings](#server-settings)) to the
-public origin, or the server refuses the browser's requests.
+Then set `ALLOWED_ORIGINS` to the public origin, exactly as the browser's
+address bar shows it (scheme, host and port), or the server refuses the
+browser's requests with a 403.
 
-### Customizing the compose file
-
-Proxy-specific settings go in a `docker-compose.override.yaml` next to
-`docker-compose.yaml`. Compose merges it in automatically, git ignores it,
-and `docker-compose.yaml` stays as published. For example, to put the client
-on an existing `proxy` network instead of publishing its port (`!reset`
-needs Docker Compose 2.24 or later):
-
-```yaml
-services:
-  client:
-    ports: !reset []
-    networks:
-      - frontend
-      - backend
-      - proxy
-    # labels: ... (your proxy's routing)
-
-networks:
-  proxy:
-    external: true
-```
+Put proxy-specific changes (networks, labels) in a
+`docker-compose.override.yaml`: compose merges it in automatically, git
+ignores it, and `docker-compose.yaml` stays as published.
 
 ### SSH host key
 
 The SSH client's host key is its identity: `ssh` remembers it, and if it
 changes, returning users get a "REMOTE HOST IDENTIFICATION HAS CHANGED"
-warning. The key is created on first start and kept in the `ssh-hostkey`
-volume, so it survives rebuilds, restarts and `docker compose down`.
-
-`docker compose down -v` deletes the volume, and with it the key. Avoid it
-on a deployed server, or back the key up first:
+warning. The key lives in the `ssh-hostkey` volume, so it survives rebuilds
+and `docker compose down`, but `docker compose down -v` deletes it. Back it
+up first:
 
 ```sh
 docker compose cp ssh:/app/.ssh ./ssh-hostkey-backup
 ```
-
-### SSH port
-
-`docker-compose.yaml` publishes the SSH client on the host's port 22, so
-people connect with just `ssh your-host`. Inside the container it listens on
-23234, an unprivileged port, and needs no extra permissions. To publish it
-on another port, set `SSH_PUBLISH_PORT` (the share hints follow it):
-
-```sh
-SSH_PUBLISH_PORT=2222 docker compose up -d
-```
-
-### SSH client settings
-
-Set these on the `ssh` service. `SSH_PUBLIC_ADDR` and `GRUBRUN_WEB_URL` can go
-in `.env`. Both are only shown to people, in the share hints after starting a
-run, so they must be public addresses.
-
-| Variable                   | Default                 | Set it to                                                                                                                                                |
-| -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GRUBRUN_API_URL`          | `http://localhost:8000` | The server, as the SSH container reaches it (`http://server:8000`)                                                                                       |
-| `SSH_HOST`                 | `0.0.0.0`               | Leave as is                                                                                                                                              |
-| `SSH_PORT`                 | `23234`                 | Leave as is; change the published port with `SSH_PUBLISH_PORT`                                                                                           |
-| `SSH_HOST_KEY_PATH`        | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                                                                                                      |
-| `SSH_PUBLIC_ADDR`          | _(unset)_               | What people SSH to, e.g. `grubrun.example.com` on port 22, or `grubrun.example.com:2222`. `docker-compose.yaml` sets `localhost:${SSH_PUBLISH_PORT:-22}` |
-| `GRUBRUN_WEB_URL`          | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`. `docker-compose.yaml` sets `http://localhost:8080`                                      |
-| `SSH_HANDSHAKE_TIMEOUT`    | `30s`                   | Leave as is: drops connections that never finish the SSH handshake                                                                                       |
-| `SSH_IDLE_TIMEOUT`         | `30m`                   | How long a session with no traffic stays open                                                                                                            |
-| `SSH_MAX_TIMEOUT`          | `4h`                    | The longest any session stays open, busy or not                                                                                                          |
-| `SSH_CONN_RATE_PER_MINUTE` | `10`                    | New connections one IP may open per minute, on average                                                                                                   |
-| `SSH_CONN_BURST`           | `10`                    | New connections one IP may open at once before the rate applies                                                                                          |
-| `SSH_MAX_CONNS_PER_IP`     | `20`                    | Connections one IP may have open together                                                                                                                |
-
-### Server settings
-
-Set this on the `server` service, or in `.env`.
-
-| Variable          | Default                                       | Set it to                                                                              |
-| ----------------- | --------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `ALLOWED_ORIGINS` | `http://localhost:8080,http://localhost:5173` | The web client's public origin(s), comma-separated, e.g. `https://grubrun.example.com` |
-
-Browsers send an `Origin` header with API calls and WebSocket connections.
-The server refuses (403) any origin not in this list, so other websites can't
-use it through a visitor's browser. Clients that send no `Origin`, like the
-SSH client and `curl`, aren't affected. An origin is scheme, host and port,
-exactly as the browser's address bar shows it: `http://127.0.0.1:8080` is a
-different origin from `http://localhost:8080`.
