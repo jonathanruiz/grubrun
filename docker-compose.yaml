@@ -52,6 +52,15 @@ services:
     cpus: 0.5
     networks:
       - backend
+    healthcheck:
+      # The image has no shell or curl, so the binary checks itself: it
+      # calls http://127.0.0.1:8000/healthz and exits 0 or 1.
+      test: ["CMD", "/app/grubrun", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
 
   # SSH client (Wish + Bubble Tea). A second client of the same API.
   ssh:
@@ -79,7 +88,9 @@ services:
     networks:
       - backend
     depends_on:
-      - server
+      # Wait until the server answers, not just until its container starts.
+      server:
+        condition: service_healthy
 
   # React web client, served by nginx.
   client:
@@ -100,7 +111,9 @@ services:
     networks:
       - frontend
     depends_on:
-      - server
+      # Wait until the server answers, not just until its container starts.
+      server:
+        condition: service_healthy
 
 networks:
   # The server and the SSH client, which calls it at http://server:8000.

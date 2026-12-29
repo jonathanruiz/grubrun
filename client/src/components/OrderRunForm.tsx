@@ -1,13 +1,20 @@
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import { useForm, SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { OrderRunFormSchema, OrderRunFormProps } from "../models/schemas";
+import {
+  LIMITS,
+  OrderRunFormSchema,
+  OrderRunFormProps,
+} from "../models/schemas";
 import config from "../../config";
 
 const API_BASE_URL = config.api.baseUrl;
 
 const OrderRunForm = () => {
   const navigate = useNavigate();
+  // Shown when the server refuses the run or can't be reached.
+  const [submitError, setSubmitError] = useState<string>();
   const {
     register,
     handleSubmit,
@@ -19,18 +26,31 @@ const OrderRunForm = () => {
   const submitForm: SubmitHandler<OrderRunFormProps> = async (
     data: OrderRunFormProps
   ) => {
-    const response = await fetch(`${API_BASE_URL}/api/createOrder`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(data), // Convert the JavaScript object to a JSON string
-    })
-      .then((res) => res.json())
-      .catch((err) => {
-        console.error("Error was thrown:", err);
+    setSubmitError(undefined);
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE_URL}/api/createOrder`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(data), // Convert the JavaScript object to a JSON string
       });
+    } catch (err) {
+      console.error("Error was thrown:", err);
+      setSubmitError("Couldn't reach the server. Try again.");
+      return;
+    }
 
+    // The server checks the same limits as the form; if it still refuses the
+    // run, show its reason (plain text, e.g. "name is required").
+    if (!res.ok) {
+      const reason = (await res.text()).trim();
+      setSubmitError(reason || `The server refused the run (${res.status}).`);
+      return;
+    }
+
+    const response = await res.json();
     navigate(`/orderSubmitted/${response.orderId}`, { state: response });
   };
 
@@ -51,6 +71,7 @@ const OrderRunForm = () => {
         className="border p-2"
         type="text"
         placeholder="Enter your name here"
+        maxLength={LIMITS.name}
         {...register("name")}
       />
       {errors.name && <p className="text-red-500">{errors.name.message}</p>}
@@ -65,6 +86,7 @@ const OrderRunForm = () => {
         className="border p-2"
         type="text"
         placeholder="Enter your email here"
+        maxLength={LIMITS.email}
         {...register("email")}
       />
       {errors.email && <p className="text-red-500">{errors.email.message}</p>}
@@ -79,6 +101,7 @@ const OrderRunForm = () => {
         className="border p-2"
         type="text"
         placeholder="Enter location here"
+        maxLength={LIMITS.location}
         {...register("location")}
       />
       {errors.location && (
@@ -97,6 +120,7 @@ const OrderRunForm = () => {
         placeholder="Enter maximum order size"
         {...register("max", { valueAsNumber: true })}
       />
+      {errors.max && <p className="text-red-500">{errors.max.message}</p>}
 
       <button
         className="bg-blue-500 text-white self-start py-2 px-4 rounded"
@@ -104,6 +128,11 @@ const OrderRunForm = () => {
       >
         Submit
       </button>
+      {submitError && (
+        <p className="text-red-500" role="alert">
+          {submitError}
+        </p>
+      )}
     </form>
   );
 };

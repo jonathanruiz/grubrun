@@ -2,10 +2,16 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/charmbracelet/log"
 )
+
+// MaxCreateOrderBody caps the size of a /api/createOrder request body. A run
+// is a few short fields, so this leaves plenty of room while keeping a client
+// from making the server buffer an arbitrarily large body.
+const MaxCreateOrderBody = 16 << 10
 
 // HandleCreateOrder handles the POST request to /api/createOrder.
 func HandleCreateOrder(w http.ResponseWriter, r *http.Request, orders map[string]OrderRun) {
@@ -17,18 +23,28 @@ func HandleCreateOrder(w http.ResponseWriter, r *http.Request, orders map[string
 	// Create a new OrderRun object
 	var orderRun OrderRun
 
-	// Read the JSON body and decode into an OrderRun object
+	// Read the JSON body and decode into an OrderRun object. Reading stops
+	// with an error once the body passes MaxCreateOrderBody.
+	r.Body = http.MaxBytesReader(w, r.Body, MaxCreateOrderBody)
 	err := json.NewDecoder(r.Body).Decode(&orderRun)
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	// Ensure Orders is a non-nil slice so it serializes as [] rather than null
-	// for a run that has no orders yet.
-	if orderRun.Orders == nil {
-		orderRun.Orders = []Order{}
+	if err := orderRun.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
+
+	// A new run starts empty: orders only arrive over the WebSocket, where
+	// they are validated. The empty slice serializes as [] rather than null.
+	orderRun.Orders = []Order{}
 
 	// Assign a unique order id and store the run. Generating the id under the
 	// lock and retrying on the rare chance of a collision keeps two concurrent

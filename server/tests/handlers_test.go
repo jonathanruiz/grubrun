@@ -150,3 +150,63 @@ func TestHandleGetOrderRunNotFound(t *testing.T) {
 		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
 	}
 }
+
+func TestHandleCreateOrderRejectsOversizedBody(t *testing.T) {
+	orders := newOrders()
+
+	// Valid JSON, but far over the limit: a 1 MB location.
+	body := `{"name":"Alice","location":"` + strings.Repeat("x", 1<<20) + `","max":5}`
+	req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	app.HandleCreateOrder(rec, req, orders)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected status %d, got %d", http.StatusRequestEntityTooLarge, rec.Code)
+	}
+	if len(orders) != 0 {
+		t.Errorf("expected no orders to be created, got %d", len(orders))
+	}
+}
+
+func TestHandleCreateOrderRejectsInvalidFields(t *testing.T) {
+	orders := newOrders()
+
+	body := `{"name":"","email":"alice@example.com","location":"Taco Place","max":5}`
+	req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	app.HandleCreateOrder(rec, req, orders)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "name is required") {
+		t.Errorf("expected the error to name the field, got %q", rec.Body.String())
+	}
+	if len(orders) != 0 {
+		t.Errorf("expected no orders to be created, got %d", len(orders))
+	}
+}
+
+func TestHandleCreateOrderIgnoresSuppliedOrders(t *testing.T) {
+	orders := newOrders()
+
+	// Orders must arrive over the WebSocket, where they are validated, not
+	// be smuggled in with the run.
+	body := `{"name":"Alice","email":"alice@example.com","location":"Taco Place","max":5,` +
+		`"orders":[{"name":"Eve","order":"anything"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	app.HandleCreateOrder(rec, req, orders)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, rec.Code)
+	}
+	for id, run := range orders {
+		if len(run.Orders) != 0 {
+			t.Fatalf("run %s was created with %d orders, want 0", id, len(run.Orders))
+		}
+	}
+}

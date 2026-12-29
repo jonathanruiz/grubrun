@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { OrderRunFormSchema, OrderFormSchema } from '../src/models/schemas'
+import { LIMITS, OrderRunFormSchema, OrderFormSchema } from '../src/models/schemas'
 
 describe('OrderRunFormSchema', () => {
   const valid = {
@@ -37,6 +37,48 @@ describe('OrderRunFormSchema', () => {
   })
 })
 
+describe('OrderRunFormSchema limits (match the server)', () => {
+  const valid = {
+    name: 'Alice',
+    email: 'alice@example.com',
+    location: 'Taco Place',
+    max: 5,
+  }
+  const issueFor = (input: object, field: string) => {
+    const result = OrderRunFormSchema.safeParse(input)
+    return result.success ? undefined : result.error.issues.find((i) => i.path[0] === field)?.message
+  }
+
+  it('trims fields', () => {
+    const result = OrderRunFormSchema.safeParse({ ...valid, name: '  Alice ', email: ' alice@example.com ' })
+    expect(result.success && result.data).toMatchObject({ name: 'Alice', email: 'alice@example.com' })
+  })
+
+  it('accepts values exactly at the limits', () => {
+    const result = OrderRunFormSchema.safeParse({
+      ...valid,
+      name: 'x'.repeat(LIMITS.name),
+      location: 'x'.repeat(LIMITS.location),
+      max: LIMITS.maxOrders,
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('rejects blank and over-long text', () => {
+    expect(issueFor({ ...valid, name: '   ' }, 'name')).toBe('Name is required')
+    expect(issueFor({ ...valid, name: 'x'.repeat(LIMITS.name + 1) }, 'name')).toBe('Name must be at most 50 characters')
+    expect(issueFor({ ...valid, location: 'x'.repeat(LIMITS.location + 1) }, 'location')).toBe('Location must be at most 80 characters')
+    expect(issueFor({ ...valid, email: 'a'.repeat(LIMITS.email) + '@example.com' }, 'email')).toBe('Email must be at most 100 characters')
+  })
+
+  it('rejects max outside 1 to 99 and non-whole numbers', () => {
+    expect(issueFor({ ...valid, max: 0 }, 'max')).toBe('Enter a number from 1 to 99')
+    expect(issueFor({ ...valid, max: 100 }, 'max')).toBe('Enter a number from 1 to 99')
+    expect(issueFor({ ...valid, max: 2.5 }, 'max')).toBe('Enter a whole number')
+    expect(issueFor({ ...valid, max: NaN }, 'max')).toBe('Enter a number')
+  })
+})
+
 describe('OrderFormSchema', () => {
   it('accepts a well-formed order', () => {
     const result = OrderFormSchema.safeParse({ name: 'Bob', order: 'Burrito' })
@@ -46,5 +88,11 @@ describe('OrderFormSchema', () => {
   it('rejects a missing order field', () => {
     const result = OrderFormSchema.safeParse({ name: 'Bob' })
     expect(result.success).toBe(false)
+  })
+
+  it('rejects a blank or over-long order', () => {
+    expect(OrderFormSchema.safeParse({ name: 'Bob', order: '  ' }).success).toBe(false)
+    expect(OrderFormSchema.safeParse({ name: 'Bob', order: 'x'.repeat(LIMITS.order + 1) }).success).toBe(false)
+    expect(OrderFormSchema.safeParse({ name: 'Bob', order: 'x'.repeat(LIMITS.order) }).success).toBe(true)
   })
 })

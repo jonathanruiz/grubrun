@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { useForm, SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { OrderProps, OrderRunProps, OrderFormSchema } from "../models/schemas";
+import {
+  LIMITS,
+  OrderProps,
+  OrderRunProps,
+  OrderFormSchema,
+} from "../models/schemas";
 import config from "../../config";
 
 const API_BASE_URL = config.api.baseUrl;
@@ -146,6 +151,7 @@ const OrderCollect = () => {
               className="border p-2"
               type="text"
               placeholder="Enter your name here"
+              maxLength={LIMITS.name}
               {...register("name")}
             />
             {errors.name && (
@@ -157,6 +163,7 @@ const OrderCollect = () => {
               className="border p-2"
               type="text"
               placeholder="Enter your order here"
+              maxLength={LIMITS.order}
               {...register("order")}
             />
             {errors.order && (

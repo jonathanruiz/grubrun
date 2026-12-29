@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import OrderRunForm from '../src/components/OrderRunForm'
+import { LIMITS } from '../src/models/schemas'
 
 // Capture navigation calls without a real router.
 const mockNavigate = vi.fn()
@@ -59,6 +60,7 @@ describe('OrderRunForm', () => {
       max: 5,
     }
     const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
       json: () => Promise.resolve(response),
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -94,5 +96,69 @@ describe('OrderRunForm', () => {
         state: response,
       })
     )
+  })
+
+  it('shows an error and does not submit when max is out of range', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillField(user, 'Enter your name here', 'Alice')
+    await fillField(user, 'Enter your email here', 'alice@example.com')
+    await fillField(user, 'Enter location here', 'Taco Place')
+    await fillField(user, 'Enter maximum order size', '100')
+
+    await user.click(screen.getByRole('button', { name: /submit/i }))
+
+    expect(await screen.findByText('Enter a number from 1 to 99')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('stops typing at the field limits', async () => {
+    vi.stubGlobal('fetch', vi.fn())
+    const user = userEvent.setup()
+    renderForm()
+
+    const name = screen.getByPlaceholderText('Enter your name here') as HTMLInputElement
+    await user.type(name, 'x'.repeat(LIMITS.name + 10))
+    expect(name.value).toHaveLength(LIMITS.name)
+  })
+
+  it("shows the server's reason and stays on the form when the run is refused", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: () => Promise.resolve('max must be from 1 to 99\n'),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillField(user, 'Enter your name here', 'Alice')
+    await fillField(user, 'Enter your email here', 'alice@example.com')
+    await fillField(user, 'Enter location here', 'Taco Place')
+    await fillField(user, 'Enter maximum order size', '5')
+
+    await user.click(screen.getByRole('button', { name: /submit/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('max must be from 1 to 99')
+    expect(mockNavigate).not.toHaveBeenCalled()
+  })
+
+  it('shows an error and stays on the form when the server is unreachable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillField(user, 'Enter your name here', 'Alice')
+    await fillField(user, 'Enter your email here', 'alice@example.com')
+    await fillField(user, 'Enter location here', 'Taco Place')
+    await fillField(user, 'Enter maximum order size', '5')
+
+    await user.click(screen.getByRole('button', { name: /submit/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't reach the server")
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 })

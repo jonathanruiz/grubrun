@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/log"
 	"github.com/gorilla/websocket"
@@ -12,31 +13,59 @@ import (
 type ConnectionPool struct {
 	clients   map[*websocket.Conn]bool
 	clientsMu sync.Mutex
+
+	// A WebSocket has no deadlines of its own, so these keep dead or stuck
+	// peers from holding a connection (and its goroutine) forever.
+
+	// PingPeriod is how often each client is pinged. Browsers and the Go
+	// WebSocket client answer pings automatically.
+	PingPeriod time.Duration
+	// PongWait is how long a client may go without answering a ping (or
+	// sending a message) before it is disconnected. Must exceed PingPeriod.
+	PongWait time.Duration
+	// WriteWait is how long a single write may take, so one slow client
+	// can't stall the broadcast to everyone else.
+	WriteWait time.Duration
+
+	// Origins are the browser origins allowed to connect. Connections
+	// without an Origin header (non-browser clients) are always allowed.
+	Origins AllowedOrigins
 }
 
-// NewConnectionPool returns a ConnectionPool with an initialized clients map.
+// NewConnectionPool returns a ConnectionPool with an initialized clients map
+// and default keepalive timings.
 func NewConnectionPool() *ConnectionPool {
 	return &ConnectionPool{
-		clients: make(map[*websocket.Conn]bool),
+		clients:    make(map[*websocket.Conn]bool),
+		PingPeriod: 30 * time.Second,
+		PongWait:   60 * time.Second,
+		WriteWait:  10 * time.Second,
 	}
 }
 
-// Takes a normal HTTP connection and upgrades it to a WebSocket connection.
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	// TODO: Add a function that checks the origin of the request is from a trusted domain for production.
-	// This is a function that allows us to specify which origins are allowed to access our WebSocket.
-	CheckOrigin: func(r *http.Request) bool {
-		// Set to true for development purposes
-		return true
-	},
+// MaxMessageSize caps a single incoming WebSocket message. Clients only send
+// one order at a time, which is far smaller. A bigger message closes that
+// client's connection (close code 1009, message too big).
+const MaxMessageSize = 4096
+
+// upgrader returns the Upgrader that turns a normal HTTP connection into a
+// WebSocket connection, refusing (403) browser origins not in pool.Origins.
+// Without this, any website a user visits could open a WebSocket to the
+// server from their browser.
+func (pool *ConnectionPool) upgrader() *websocket.Upgrader {
+	return &websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		CheckOrigin: func(r *http.Request) bool {
+			return pool.Origins.Allows(r.Header.Get("Origin"))
+		},
+	}
 }
 
 // HandleConnections handles WebSocket connections.
 func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Request, orders map[string]OrderRun) {
 	// Upgrade initial GET request to a WebSocket
-	ws, err := upgrader.Upgrade(w, r, nil)
+	ws, err := pool.upgrader().Upgrade(w, r, nil)
 	if err != nil {
 		// The upgrade failed, so ws is nil; bail out before using it.
 		log.Error(err)
@@ -51,6 +80,42 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 	pool.clientsMu.Lock()
 	pool.clients[ws] = true
 	pool.clientsMu.Unlock()
+
+	// Stop broadcasting to this client once it has gone.
+	defer func() {
+		pool.clientsMu.Lock()
+		delete(pool.clients, ws)
+		pool.clientsMu.Unlock()
+	}()
+
+	// Refuse messages larger than any real order before they are buffered.
+	ws.SetReadLimit(MaxMessageSize)
+
+	// Drop the client if it neither sends anything nor answers a ping within
+	// PongWait. Every pong pushes the deadline back.
+	ws.SetReadDeadline(time.Now().Add(pool.PongWait))
+	ws.SetPongHandler(func(string) error {
+		return ws.SetReadDeadline(time.Now().Add(pool.PongWait))
+	})
+
+	// Ping the client until the read loop below exits. WriteControl is safe
+	// to call alongside the broadcast's writes.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		ticker := time.NewTicker(pool.PingPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(pool.WriteWait)); err != nil {
+					return
+				}
+			}
+		}
+	}()
 
 	for {
 		// Read in a new message as JSON and map it to a Message object
@@ -70,6 +135,14 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 			break
 		}
 
+		// Drop orders that break the field limits. Clients expect every
+		// message from the server to be the runs map, so there is no error
+		// reply: the order is skipped and the connection stays open.
+		if err := order.Validate(); err != nil {
+			log.Warn("rejected order", "run", order.OrderId, "err", err)
+			continue
+		}
+
 		// Get the orders object from the orders map using the orderId as the key
 		ordersMu.Lock()
 		orderRuns, exists := orders[order.OrderId]
@@ -77,6 +150,15 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 			ordersMu.Unlock()
 			http.Error(w, "Order not found", http.StatusNotFound)
 			return
+		}
+
+		// Clients hide the order form once a run is full, but two people
+		// can still send the last order at the same moment. Checking under
+		// the lock lets exactly one of them in.
+		if len(orderRuns.Orders) >= orderRuns.MaxOrder {
+			ordersMu.Unlock()
+			log.Warn("rejected order", "run", order.OrderId, "err", ErrRunFull)
+			continue
 		}
 
 		// Append the new order to the Orders slice
@@ -102,6 +184,7 @@ func (pool *ConnectionPool) HandleBroadcast(orders map[string]OrderRun) {
 
 	// Send it out to every client that is currently connected
 	for client := range pool.clients {
+		client.SetWriteDeadline(time.Now().Add(pool.WriteWait))
 		err := client.WriteJSON(orders)
 		if err != nil {
 			log.Printf("error: %v", err)
