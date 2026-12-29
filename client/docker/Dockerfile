@@ -46,4 +46,8 @@ USER 101
 
 EXPOSE 8080
 
+# Asks nginx for /healthz (see nginx.conf) with busybox wget.
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 --start-period=5s --start-interval=1s \
+    CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+
 CMD ["nginx", "-g", "daemon off;"]

@@ -35,4 +35,10 @@ USER 65532:65532
 
 EXPOSE 8000
 
+# The image has no shell or curl, so the binary checks itself: it calls
+# http://127.0.0.1:8000/healthz and exits 0 or 1. Checks every second while
+# starting, so dependent services don't wait long.
+HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=5s --start-interval=1s \
+    CMD ["/app/grubrun", "healthcheck"]
+
 ENTRYPOINT ["/app/grubrun"]
