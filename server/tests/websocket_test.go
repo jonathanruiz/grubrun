@@ -1,0 +1,137 @@
+package tests
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"grubrun/app"
+)
+
+// startWSServer serves the pool's WebSocket handler from an httptest server
+// that has the given read and write timeouts, and returns its ws:// URL.
+func startWSServer(t *testing.T, pool *app.ConnectionPool, orders map[string]app.OrderRun, timeout time.Duration) string {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pool.HandleConnections(w, r, orders)
+	}))
+	srv.Config.ReadTimeout = timeout
+	srv.Config.WriteTimeout = timeout
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http")
+}
+
+// dialWS opens a WebSocket client connection to url.
+func dialWS(t *testing.T, url string) *websocket.Conn {
+	t.Helper()
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("dial %s: %v", url, err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+// A WebSocket must outlive the HTTP server's read and write timeouts: they are
+// meant for HTTP requests, and a hijacked connection otherwise inherits them.
+func TestWebSocketOutlivesHTTPTimeouts(t *testing.T) {
+	orders := newOrders()
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+
+	url := startWSServer(t, app.NewConnectionPool(), orders, 200*time.Millisecond)
+	conn := dialWS(t, url)
+
+	// Idle well past both timeouts before using the connection.
+	time.Sleep(600 * time.Millisecond)
+
+	if err := conn.WriteJSON(app.Order{OrderId: "abc12", Owner: "Bob", Order: "Tacos"}); err != nil {
+		t.Fatalf("write after idling: %v", err)
+	}
+
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var got map[string]app.OrderRun
+	if err := conn.ReadJSON(&got); err != nil {
+		t.Fatalf("read broadcast after idling: %v", err)
+	}
+	if n := len(got["abc12"].Orders); n != 1 {
+		t.Fatalf("expected 1 order in the broadcast, got %d", n)
+	}
+}
+
+// fastPool returns a pool with short keepalive timings for tests.
+func fastPool() *app.ConnectionPool {
+	pool := app.NewConnectionPool()
+	pool.PingPeriod = 50 * time.Millisecond
+	pool.PongWait = 200 * time.Millisecond
+	pool.WriteWait = 200 * time.Millisecond
+	return pool
+}
+
+// A client that answers pings stays connected long past PongWait.
+func TestWebSocketKeepsLiveClientConnected(t *testing.T) {
+	orders := newOrders()
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+
+	url := startWSServer(t, fastPool(), orders, 0)
+	conn := dialWS(t, url)
+
+	// Reading is what makes the client answer pings, so keep a reader going
+	// and hand its messages over on a channel.
+	msgs := make(chan map[string]app.OrderRun, 1)
+	errs := make(chan error, 1)
+	go func() {
+		for {
+			var got map[string]app.OrderRun
+			if err := conn.ReadJSON(&got); err != nil {
+				errs <- err
+				return
+			}
+			msgs <- got
+		}
+	}()
+
+	time.Sleep(600 * time.Millisecond) // 3x PongWait
+
+	if err := conn.WriteJSON(app.Order{OrderId: "abc12", Owner: "Bob", Order: "Tacos"}); err != nil {
+		t.Fatalf("write after idling: %v", err)
+	}
+	select {
+	case got := <-msgs:
+		if n := len(got["abc12"].Orders); n != 1 {
+			t.Fatalf("expected 1 order in the broadcast, got %d", n)
+		}
+	case err := <-errs:
+		t.Fatalf("live client was disconnected: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no broadcast received")
+	}
+}
+
+// A client that never answers pings (a dead or stuck peer) is disconnected
+// once PongWait passes.
+func TestWebSocketDropsUnresponsiveClient(t *testing.T) {
+	url := startWSServer(t, fastPool(), newOrders(), 0)
+	conn := dialWS(t, url)
+
+	// Don't read, so pings go unanswered.
+	time.Sleep(600 * time.Millisecond)
+
+	// The server should have closed the connection: reading now drains the
+	// queued pings and then fails, well before our own deadline.
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	for {
+		_, _, err := conn.ReadMessage()
+		if err == nil {
+			continue
+		}
+		if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+			t.Fatal("server kept the unresponsive client connected")
+		}
+		return
+	}
+}

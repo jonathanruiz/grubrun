@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/log"
 	"github.com/gorilla/websocket"
@@ -12,12 +13,29 @@ import (
 type ConnectionPool struct {
 	clients   map[*websocket.Conn]bool
 	clientsMu sync.Mutex
+
+	// A WebSocket has no deadlines of its own, so these keep dead or stuck
+	// peers from holding a connection (and its goroutine) forever.
+
+	// PingPeriod is how often each client is pinged. Browsers and the Go
+	// WebSocket client answer pings automatically.
+	PingPeriod time.Duration
+	// PongWait is how long a client may go without answering a ping (or
+	// sending a message) before it is disconnected. Must exceed PingPeriod.
+	PongWait time.Duration
+	// WriteWait is how long a single write may take, so one slow client
+	// can't stall the broadcast to everyone else.
+	WriteWait time.Duration
 }
 
-// NewConnectionPool returns a ConnectionPool with an initialized clients map.
+// NewConnectionPool returns a ConnectionPool with an initialized clients map
+// and default keepalive timings.
 func NewConnectionPool() *ConnectionPool {
 	return &ConnectionPool{
-		clients: make(map[*websocket.Conn]bool),
+		clients:    make(map[*websocket.Conn]bool),
+		PingPeriod: 30 * time.Second,
+		PongWait:   60 * time.Second,
+		WriteWait:  10 * time.Second,
 	}
 }
 
@@ -51,6 +69,39 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 	pool.clientsMu.Lock()
 	pool.clients[ws] = true
 	pool.clientsMu.Unlock()
+
+	// Stop broadcasting to this client once it has gone.
+	defer func() {
+		pool.clientsMu.Lock()
+		delete(pool.clients, ws)
+		pool.clientsMu.Unlock()
+	}()
+
+	// Drop the client if it neither sends anything nor answers a ping within
+	// PongWait. Every pong pushes the deadline back.
+	ws.SetReadDeadline(time.Now().Add(pool.PongWait))
+	ws.SetPongHandler(func(string) error {
+		return ws.SetReadDeadline(time.Now().Add(pool.PongWait))
+	})
+
+	// Ping the client until the read loop below exits. WriteControl is safe
+	// to call alongside the broadcast's writes.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		ticker := time.NewTicker(pool.PingPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(pool.WriteWait)); err != nil {
+					return
+				}
+			}
+		}
+	}()
 
 	for {
 		// Read in a new message as JSON and map it to a Message object
@@ -102,6 +153,7 @@ func (pool *ConnectionPool) HandleBroadcast(orders map[string]OrderRun) {
 
 	// Send it out to every client that is currently connected
 	for client := range pool.clients {
+		client.SetWriteDeadline(time.Now().Add(pool.WriteWait))
 		err := client.WriteJSON(orders)
 		if err != nil {
 			log.Printf("error: %v", err)
