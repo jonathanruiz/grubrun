@@ -1,0 +1,71 @@
+# Security scanning for the Docker images.
+#
+# Supply chain notes:
+# - Every action is pinned to a full commit SHA, and Trivy runs from its
+#   official image pinned by digest. Tags can be moved: in March 2026 the
+#   trivy-action and setup-trivy tags were repointed to malicious commits
+#   (CVE-2026-33634), which is why this workflow doesn't use them.
+# - The Trivy image digest below is aquasec/trivy:0.77.0, whose cosign
+#   signature was verified to come from aquasecurity/trivy's release
+#   workflow on the v0.77.0 tag. Verify again before bumping it (see the
+#   README's Security section).
+# - The token can only read the repository.
+
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # New vulnerabilities are published against images that haven't changed,
+  # so scan main every week too.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  image-scan:
+    name: Scan ${{ matrix.service }} image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # Report every image, even when one fails.
+      fail-fast: false
+      matrix:
+        service: [server, ssh, client]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: docker build --file "$SERVICE/docker/Dockerfile" --tag "grubrun-$SERVICE:scan" "$SERVICE"
+
+      # Fails the job on HIGH or CRITICAL vulnerabilities that have a fix
+      # available. Unfixed ones are left out: there is nothing to upgrade to.
+      - name: Scan image for vulnerabilities
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock:ro \
+            "$TRIVY_IMAGE" image \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --no-progress \
+            "grubrun-$SERVICE:scan"
