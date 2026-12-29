@@ -23,6 +23,16 @@ x-hardening: &hardening
   # Cap the number of processes and threads, so a runaway or fork bomb can't
   # exhaust the host. Memory and CPU limits are set per service below.
   pids_limit: 100
+  # Come back after a crash or an out-of-memory kill, and after the Docker
+  # daemon restarts, unless stopped on purpose.
+  restart: unless-stopped
+  # Docker's default json-file log grows without bound. Keep at most three
+  # 10 MB files per container.
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 services:
   # Go HTTP/WebSocket backend. Both clients talk to it.
