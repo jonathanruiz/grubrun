@@ -68,6 +68,9 @@ func Run() {
 		HandleGetOrderRun(w, r, orders)
 	})
 
+	// Liveness check for Docker (see HealthCheck)
+	http.HandleFunc("/healthz", HandleHealthz)
+
 	// Start the server on port 8000, wrapping all routes with the CORS
 	// middleware, and log any errors
 	server := NewHTTPServer(":8000", CorsMiddleware(origins, http.DefaultServeMux))
