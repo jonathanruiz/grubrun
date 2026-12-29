@@ -78,7 +78,7 @@ describe('OrderRunForm', () => {
 
     // Posts to the create-order endpoint with the form values as JSON.
     const [url, options] = fetchMock.mock.calls[0]
-    expect(url).toBe('http://localhost:8000/api/createOrder')
+    expect(url).toBe('/api/createOrder')
     expect(options).toMatchObject({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

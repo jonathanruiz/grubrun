@@ -1,0 +1,5 @@
+# Deployment settings and local compose customizations (see .env.example and
+# "Deploying" in the README).
+.env
+docker-compose.override.yaml
+docker-compose.override.yml

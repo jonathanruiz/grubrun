@@ -1,10 +1,16 @@
-# Runs the whole Grub Run stack locally:
+# Runs the whole Grub Run stack:
 #
-#   web:  http://localhost:8080
-#   ssh:  ssh localhost      (port 22; set SSH_PUBLISH_PORT to change it)
-#   api:  http://localhost:8000
+#   web + api:  http://localhost:8080   (nginx proxies /api and /ws to the server)
+#   ssh:        ssh localhost           (port 22; set SSH_PUBLISH_PORT to change it)
 #
-# Start it with `docker compose up --build`.
+# Build and start it locally with `docker compose up --build`, or run the
+# published images with `docker compose pull && docker compose up -d`.
+#
+# To deploy it, put any reverse proxy (Traefik, Caddy, nginx, cloudflared...)
+# in front of the web port for TLS, and set the public addresses in a `.env`
+# file (see .env.example). Proxy-specific settings such as labels or networks
+# go in a `docker-compose.override.yaml`, which compose loads automatically
+# and git ignores. See "Deploying" in the README.
 
 name: grubrun
 
@@ -38,14 +44,16 @@ services:
   # Go HTTP/WebSocket backend. Both clients talk to it.
   server:
     <<: *hardening
+    image: ghcr.io/jonathanruiz/grubrun-server:${GRUBRUN_TAG:-latest}
     build:
       context: server
       dockerfile: docker/Dockerfile
-    ports:
-      # Published because the web client runs in the browser and calls
-      # http://localhost:8000 and ws://localhost:8000/ws directly
-      # (client/config.ts).
-      - "8000:8000"
+    # Not published: browsers reach it through the client's nginx (/api, /ws)
+    # and the SSH client over the backend network.
+    environment:
+      # Browser origins allowed to call the API and open WebSockets: the
+      # public web address in production (e.g. https://grubrun.example.com).
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:5173}
     # Runs are kept in memory, so this also bounds how much state the server
     # can hold before it is killed and restarted.
     mem_limit: 256m
@@ -56,6 +64,7 @@ services:
   # SSH client (Wish + Bubble Tea). A second client of the same API.
   ssh:
     <<: *hardening
+    image: ghcr.io/jonathanruiz/grubrun-ssh:${GRUBRUN_TAG:-latest}
     build:
       context: ssh
       dockerfile: docker/Dockerfile
@@ -70,8 +79,8 @@ services:
       GRUBRUN_API_URL: http://server:8000
       # Shown in share hints after creating a run; they must be addresses
       # people can reach, not compose service names.
-      SSH_PUBLIC_ADDR: localhost:${SSH_PUBLISH_PORT:-22}
-      GRUBRUN_WEB_URL: http://localhost:8080
+      SSH_PUBLIC_ADDR: ${SSH_PUBLIC_ADDR:-localhost:${SSH_PUBLISH_PORT:-22}}
+      GRUBRUN_WEB_URL: ${GRUBRUN_WEB_URL:-http://localhost:8080}
     volumes:
       # Keep the SSH host key across container rebuilds and recreates.
       # Without it, every redeploy generates a new key and returning users
@@ -87,33 +96,39 @@ services:
       server:
         condition: service_healthy
 
-  # React web client, served by nginx.
+  # React web client, served by nginx, which also proxies /api and /ws to the
+  # server. The one HTTP entry point: put a reverse proxy in front of it.
   client:
     <<: *hardening
+    image: ghcr.io/jonathanruiz/grubrun-client:${GRUBRUN_TAG:-latest}
     build:
       context: client
       dockerfile: docker/Dockerfile
     ports:
-      - "8080:8080"
+      # Set WEB_PUBLISH=127.0.0.1:8080 when a reverse proxy runs on the same
+      # host, so the plain-HTTP port isn't reachable from outside.
+      - "${WEB_PUBLISH:-8080}:8080"
     tmpfs:
       # nginx-unprivileged keeps its pid file and request temp files here.
       - /tmp
-    # Only serves static files.
+    # Serves static files and proxies API requests.
     mem_limit: 64m
     cpus: 0.25
-    # The browser reaches the server through its published port, so the
-    # client needs no route to the other containers.
+    # frontend faces the reverse proxy; backend reaches the server.
     networks:
       - frontend
+      - backend
     depends_on:
       # Wait until the server answers, not just until its container starts.
       server:
         condition: service_healthy
 
 networks:
-  # The server and the SSH client, which calls it at http://server:8000.
+  # The server, the SSH client and the web client's nginx, which all reach
+  # the server at http://server:8000.
   backend:
-  # The web client alone.
+  # The web client, the only service a reverse proxy needs to reach. Attach
+  # your proxy's network to the client in docker-compose.override.yaml.
   frontend:
 
 volumes:

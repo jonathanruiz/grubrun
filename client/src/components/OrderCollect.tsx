@@ -34,7 +34,7 @@ const OrderCollect = () => {
   const maxReached = !!run && (run.orders?.length ?? 0) >= run.max;
 
   useEffect(() => {
-    const websocket = new WebSocket("ws://localhost:8000/ws");
+    const websocket = new WebSocket(config.wsUrl());
 
     websocket.onopen = () => {
       console.log("WebSocket connection opened");

@@ -91,7 +91,7 @@ describe('OrderCollect', () => {
     renderCollect()
 
     // A socket was created pointing at the ws endpoint.
-    expect(MockWebSocket.latest().url).toBe('ws://localhost:8000/ws')
+    expect(MockWebSocket.latest().url).toBe(`ws://${window.location.host}/ws`)
 
     await openSocket()
 

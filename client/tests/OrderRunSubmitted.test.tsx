@@ -39,9 +39,9 @@ describe('OrderRunSubmitted', () => {
   it('links to the order run page for the given orderId', () => {
     renderWithState(runState)
 
-    const link = screen.getByRole('link', {
-      name: 'http://localhost:5173/order/ABC12',
-    })
-    expect(link).toHaveAttribute('href', 'http://localhost:5173/order/ABC12')
+    // The link is built from the page's own origin, whatever host serves it.
+    const url = `${window.location.origin}/order/ABC12`
+    const link = screen.getByRole('link', { name: url })
+    expect(link).toHaveAttribute('href', url)
   })
 })

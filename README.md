@@ -19,13 +19,15 @@ flowchart LR
     ssh["SSH client<br/>Wish + Bubble Tea :22"]
     server["Server :8000<br/>runs kept in memory"]
 
-    web -. "serves the React app" .-> browser
-    browser -- "HTTP + WebSocket" --> server
+    browser -- "HTTP + WebSocket" --> web
+    web -- "/api, /ws" --> server
     terminal -- "SSH" --> ssh
     ssh -- "HTTP + WebSocket" --> server
 ```
 
-Both clients use the server's API, and nothing else:
+Both clients use the server's API, and nothing else. The web client's nginx
+serves the React app and proxies the API, so the browser talks to a single
+origin:
 
 | Endpoint                        | Used for                       |
 | ------------------------------- | ------------------------------ |
@@ -49,11 +51,13 @@ With Docker, from the repository root:
 docker compose up --build
 ```
 
-| What | Where                   |
-| ---- | ----------------------- |
-| Web  | <http://localhost:8080> |
-| SSH  | `ssh localhost`         |
-| API  | <http://localhost:8000> |
+| What      | Where                                     |
+| --------- | ----------------------------------------- |
+| Web + API | <http://localhost:8080> (API under `/api`) |
+| SSH       | `ssh localhost`                           |
+
+The server's own port (8000) isn't published; everything goes through the
+web client's nginx.
 
 Stop it with `docker compose down`.
 
@@ -87,7 +91,8 @@ With the stack running, open two terminals and a browser:
 ## Developing
 
 Each part runs on its own for development. Start the server first; both
-clients expect it at `localhost:8000`.
+clients expect it at `localhost:8000`. The Vite dev server proxies `/api`
+and `/ws` to it (`client/vite.config.ts`), as nginx does in Docker.
 
 | Part   | Requires   | Run                                 | Test                    |
 | ------ | ---------- | ----------------------------------- | ----------------------- |
@@ -100,8 +105,88 @@ code layout.
 
 ## Deploying
 
-`docker-compose.yaml` is set up for running on your own machine. To run it on
-a server for other people, change the settings below.
+`docker-compose.yaml` runs on your own machine as is, and on a server for
+other people with a few settings. It doesn't include a reverse proxy, so you
+can use whichever you already run: Traefik, Caddy, nginx, Nginx Proxy
+Manager, a Cloudflare Tunnel, and so on.
+
+### Images
+
+Every push to `main` publishes the three images to GitHub Container Registry
+(`.github/workflows/release.yml`), so a server doesn't need to build them.
+Copy `docker-compose.yaml` (and your `.env`) to the server, then:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Run the same two commands to update. `GRUBRUN_TAG` picks the version:
+`latest` (the default, from `main`), a release such as `1.2.0`, or
+`sha-<commit>`. `docker compose up --build` still builds from source.
+
+### Settings
+
+Put deployment settings in a `.env` file next to `docker-compose.yaml`;
+compose reads it automatically, and git ignores it. Start from
+[`.env.example`](.env.example). For a site at `grubrun.example.com`:
+
+```sh
+ALLOWED_ORIGINS=https://grubrun.example.com
+GRUBRUN_WEB_URL=https://grubrun.example.com
+SSH_PUBLIC_ADDR=ssh.grubrun.example.com
+WEB_PUBLISH=127.0.0.1:8080
+```
+
+The sections below explain each one.
+
+### Reverse proxy
+
+The web client container is the only HTTP entry point: its nginx serves the
+app and proxies `/api` and `/ws` to the server. Point your reverse proxy at
+it, and have the proxy:
+
+- **Terminate TLS.** Grub Run serves plain HTTP on port 8080. The web client
+  switches to `wss://` on its own when the page is loaded over HTTPS.
+- **Forward everything** for your hostname to the client: `127.0.0.1:8080`
+  for a proxy on the host (with `WEB_PUBLISH=127.0.0.1:8080`, so the plain
+  HTTP port isn't public), or `client:8080` for a proxy container on a shared
+  Docker network.
+- **Allow WebSocket upgrades** on `/ws`. Traefik and Caddy do this by
+  default; with nginx, set the `Upgrade` and `Connection` headers.
+
+Then set `ALLOWED_ORIGINS` (see [Server settings](#server-settings)) to the
+public origin, or the server refuses the browser's requests.
+
+**SSH can't go through an HTTP reverse proxy**, or through an HTTP-only CDN
+proxy such as Cloudflare's: it's raw TCP. Publish it directly (see
+[SSH port](#ssh-port)), on a hostname that resolves straight to the server.
+With Cloudflare, that means a "DNS only" record (for example
+`ssh.grubrun.example.com`) next to the proxied one for the web app.
+
+### Customizing the compose file
+
+Proxy-specific settings, such as Traefik labels or joining your proxy's
+Docker network, go in a `docker-compose.override.yaml` next to
+`docker-compose.yaml`. Compose merges it in automatically, git ignores it,
+and `docker-compose.yaml` stays as published. For example, to put the client
+on an existing `proxy` network instead of publishing its port (`!reset`
+needs Docker Compose 2.24 or later):
+
+```yaml
+services:
+  client:
+    ports: !reset []
+    networks:
+      - frontend
+      - backend
+      - proxy
+    # labels: ... (your proxy's routing)
+
+networks:
+  proxy:
+    external: true
+```
 
 ### SSH host key
 
@@ -148,8 +233,9 @@ Before using port 22:
 
 ### SSH client settings
 
-Set these on the `ssh` service. The last two are only shown to people, in the
-share hints after starting a run, so they must be public addresses.
+Set these on the `ssh` service. `SSH_PUBLIC_ADDR` and `GRUBRUN_WEB_URL` can go
+in `.env`. Both are only shown to people, in the share hints after starting a
+run, so they must be public addresses.
 
 | Variable            | Default                 | Set it to                                                          |
 | ------------------- | ----------------------- | ------------------------------------------------------------------ |
@@ -158,7 +244,7 @@ share hints after starting a run, so they must be public addresses.
 | `SSH_PORT`          | `23234`                 | Leave as is; change the published port with `SSH_PUBLISH_PORT`     |
 | `SSH_HOST_KEY_PATH` | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                |
 | `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com` on port 22, or `grubrun.example.com:2222`. `docker-compose.yaml` sets `localhost:${SSH_PUBLISH_PORT:-22}` |
-| `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`    |
+| `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`. `docker-compose.yaml` sets `http://localhost:8080` |
 | `SSH_HANDSHAKE_TIMEOUT` | `30s`               | Leave as is: drops connections that never finish the SSH handshake |
 | `SSH_IDLE_TIMEOUT`  | `30m`                   | How long a session with no traffic stays open                     |
 | `SSH_MAX_TIMEOUT`   | `4h`                    | The longest any session stays open, busy or not                   |
@@ -189,7 +275,7 @@ container sees, which is only the real one when Docker forwards it:
 
 ### Server settings
 
-Set this on the `server` service.
+Set this on the `server` service, or in `.env`.
 
 | Variable          | Default                                       | Set it to                                                         |
 | ----------------- | --------------------------------------------- | ----------------------------------------------------------------- |
@@ -226,11 +312,5 @@ process limits. The rest is up to the machine they run on:
 - **Runs live in memory.** Restarting or redeploying the server clears every
   run. The SSH client reconnects and says the run no longer exists; the web
   client shows an empty page until reloaded.
-- **The web client only works on localhost.** It calls
-  `http://localhost:8000` (`client/config.ts`) and `ws://localhost:8000/ws`
-  (`client/src/components/OrderCollect.tsx`) from the browser, so on any
-  other machine it can't reach the server. Serving it from a real domain
-  needs those made configurable first. The SSH client doesn't have this
-  problem; it reaches the server over the Docker network.
 - **There is no authentication.** Anyone who can reach the server can start
   or join a run, on the web or over SSH, under any name.
