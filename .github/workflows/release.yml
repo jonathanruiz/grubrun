@@ -7,13 +7,6 @@
 #   git tag v1.2.3 && git push origin v1.2.3
 #
 # or from the Actions tab (Run workflow), which publishes sha-<commit> only.
-#
-# Images: ghcr.io/<owner>/grubrun-{server,ssh,client}, tagged 1.2.3, 1.2,
-# latest and sha-<commit> for a v1.2.3 tag. Nothing is published unless every
-# test passes.
-#
-# Supply chain: every action is pinned to a full commit SHA (Dependabot keeps
-# them current), and only the publish job's token can write packages.
 
 name: Release
 
@@ -27,7 +20,6 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  # Let a running publish finish; a newer run queues behind it.
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +30,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The server and the SSH client are separate Go modules.
         module: [server, ssh]
     steps:
       - name: Check out
@@ -49,7 +40,6 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          # Each module's own minimum (server 1.25, ssh 1.26).
           go-version-file: ${{ matrix.module }}/go.mod
           cache-dependency-path: ${{ matrix.module }}/go.sum
 
@@ -73,11 +63,8 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # Same major version as the client's Docker build stage.
           node-version: 26
 
-      # pnpm via corepack, as in client/docker/Dockerfile: the version comes
-      # from package.json's "packageManager" field.
       - name: Set up pnpm
         run: npm install --global corepack@0.37.0 && corepack enable
 
@@ -92,13 +79,11 @@ jobs:
 
   publish:
     name: Publish ${{ matrix.service }} image
-    # Build only after every test job passes.
     needs: [test-go, test-client]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      # Push to ghcr.io.
       packages: write
     strategy:
       fail-fast: false
@@ -120,8 +105,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # `latest` follows the newest version tag: metadata-action adds it to
-      # semver tags by default (flavor latest=auto).
       - name: Image tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -140,9 +123,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Build provenance and an SBOM, attached to the image.
           provenance: mode=max
           sbom: true
-          # Reuse layers between runs, one cache per service.
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}

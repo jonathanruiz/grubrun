@@ -1,32 +1,7 @@
 # Security scanning for the Docker images.
-#
-# Supply chain notes:
-# - Every action is pinned to a full commit SHA, and Trivy runs from its
-#   official image pinned by digest. Tags can be moved: in March 2026 the
-#   trivy-action and setup-trivy tags were repointed to malicious commits
-#   (CVE-2026-33634), which is why this workflow doesn't use them.
-# - The Trivy image digest below is aquasec/trivy:0.77.0, whose cosign
-#   signature was verified to come from aquasecurity/trivy's release
-#   workflow on the v0.77.0 tag. Dependabot doesn't update it, so bump it by
-#   hand, and verify the new image the same way first:
-#
-#     VERSION=0.78.0   # the new version
-#     DIGEST=$(docker buildx imagetools inspect "aquasec/trivy:$VERSION" | awk '/^Digest:/ {print $2}')
-#     docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.7 verify "aquasec/trivy@$DIGEST" \
-#       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-#       --certificate-identity-regexp "^https://github.com/aquasecurity/trivy/\.github/workflows/[^@]+@refs/tags/v${VERSION//./\\.}\$"
-#
-#   If it verifies, set TRIVY_IMAGE to aquasec/trivy:$VERSION@$DIGEST and
-#   update the version in this comment.
-# - The token can only read the repository, plus upload results to the
-#   Security tab (code scanning) in the image-scan job.
 
 name: Security
 
-# Pull requests and pushes run it only when something that ends up in an
-# image changes, not for docs-only changes. If this workflow is a required
-# status check, remove the pull_request paths: a PR that skips it would wait
-# for the check forever.
 on:
   pull_request:
     paths:
@@ -41,8 +16,6 @@ on:
       - "ssh/**"
       - "client/**"
       - ".github/workflows/security.yml"
-  # New vulnerabilities are published against images that haven't changed,
-  # so scan main every week too.
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
@@ -64,10 +37,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      # Upload the results to the Security tab.
       security-events: write
     strategy:
-      # Report every image, even when one fails.
       fail-fast: false
       matrix:
         service: [server, ssh, client]
@@ -82,17 +53,11 @@ jobs:
           SERVICE: ${{ matrix.service }}
         run: docker build --file "$SERVICE/docker/Dockerfile" --tag "grubrun-$SERVICE:scan" "$SERVICE"
 
-      # Trivy scans the image from a tarball, so its container never gets the
-      # Docker socket. A socket mounted :ro still allows every API call,
-      # which is as good as root on the runner.
       - name: Export image
         env:
           SERVICE: ${{ matrix.service }}
         run: docker save --output "$RUNNER_TEMP/image.tar" "grubrun-$SERVICE:scan"
 
-      # Every finding, any severity, for the Security tab. Both scans share
-      # a cache, so the second reuses the vulnerability database and the
-      # image analysis.
       - name: Scan image for the Security tab
         env:
           SERVICE: ${{ matrix.service }}
@@ -109,8 +74,6 @@ jobs:
             --no-progress \
             --input /image.tar
 
-      # Fails the job on HIGH or CRITICAL vulnerabilities that have a fix
-      # available. Unfixed ones are left out: there is nothing to upgrade to.
       - name: Fail on fixable HIGH or CRITICAL vulnerabilities
         env:
           SERVICE: ${{ matrix.service }}
@@ -126,11 +89,6 @@ jobs:
             --no-progress \
             --input /image.tar
 
-      # Runs even when the gate fails, so the findings show up in Security >
-      # Code scanning. Each image gets its own category, or the three uploads
-      # would replace each other. Pull requests from forks and Dependabot get
-      # a read-only token, so they skip the upload (the gate above still
-      # runs); their results appear once the change reaches main.
       - name: Upload results to the Security tab
         if: >-
           always()
@@ -143,17 +101,12 @@ jobs:
           sarif_file: trivy-${{ matrix.service }}.sarif
           category: trivy-image-${{ matrix.service }}
 
-  # Checks the Dockerfiles against Trivy's misconfiguration rules (running as
-  # root, secrets in ENV, and so on). Trivy has no docker-compose checks, so
-  # docker-compose.yaml isn't covered. A finding that is a false positive is
-  # suppressed inline with a `# trivy:ignore:<ID>` comment and the reason.
   config-scan:
     name: Scan Dockerfiles for misconfigurations
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      # Upload the results to the Security tab.
       security-events: write
     steps:
       - name: Check out
@@ -161,7 +114,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Every finding, any severity, for the Security tab.
       - name: Scan for the Security tab
         run: |
           mkdir -p "$RUNNER_TEMP/trivy-cache" "$RUNNER_TEMP/trivy-out"
@@ -185,7 +137,6 @@ jobs:
             --exit-code 1 \
             /repo
 
-      # Same conditions as the image scan's upload.
       - name: Upload results to the Security tab
         if: >-
           always()
