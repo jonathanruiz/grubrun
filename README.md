@@ -133,9 +133,33 @@ share hints after starting a run, so they must be public addresses.
 | `SSH_HOST_KEY_PATH` | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                |
 | `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com:23234`, or just `grubrun.example.com` on port 22 |
 | `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`    |
+| `SSH_HANDSHAKE_TIMEOUT` | `30s`               | Leave as is: drops connections that never finish the SSH handshake |
+| `SSH_IDLE_TIMEOUT`  | `30m`                   | How long a session with no traffic stays open                     |
+| `SSH_MAX_TIMEOUT`   | `4h`                    | The longest any session stays open, busy or not                   |
+| `SSH_CONN_RATE_PER_MINUTE` | `10`             | New connections one IP may open per minute, on average            |
+| `SSH_CONN_BURST`    | `10`                    | New connections one IP may open at once before the rate applies   |
+| `SSH_MAX_CONNS_PER_IP` | `20`                 | Connections one IP may have open together                         |
 
 If `SSH_PUBLIC_ADDR` or `GRUBRUN_WEB_URL` is unset, that share hint is hidden
 rather than shown wrong.
+
+The timeouts are Go durations (`90s`, `15m`, `2h`); `0` turns one off, and an
+invalid value is logged and replaced by the default. Keystrokes, live order
+updates and the client's SSH keepalives (`ServerAliveInterval`) all count as
+traffic, so a session kept busy by them only closes at `SSH_MAX_TIMEOUT`.
+
+The connection limits are checked as each connection arrives, before the SSH
+handshake, so floods cost almost nothing; a refused client just sees the
+connection close. `0` turns a limit off. They go by the client IP the
+container sees, which is only the real one when Docker forwards it:
+
+- **Linux host, ports published directly:** real client IPs. The limits work
+  as intended.
+- **Docker Desktop (Mac, Windows):** every client appears as the Docker
+  gateway (e.g. `192.168.65.1`), so all of them share one limit. Fine for
+  local use.
+- **Behind a TCP proxy or tunnel, or many people on one network (an office
+  NAT):** they share the proxy's or network's IP. Raise the limits to fit.
 
 ### Server settings
 

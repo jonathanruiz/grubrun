@@ -7,6 +7,10 @@ package app
 import (
 	"net"
 	"os"
+	"strconv"
+	"time"
+
+	"charm.land/log/v2"
 )
 
 // Config holds the runtime settings for the SSH server, read from the
@@ -31,7 +35,49 @@ type Config struct {
 	// "https://grubrun.example.com". Optional: it is only shown in share
 	// hints, and the web hint is hidden when it is empty.
 	WebURL string
+
+	// Connection time limits, so abandoned or malicious connections don't
+	// hold server resources forever. Zero means no limit.
+
+	// HandshakeTimeout is how long a new connection gets to complete the SSH
+	// handshake. Without it, a client that connects and sends nothing (common
+	// from bots on port 22) holds its connection indefinitely.
+	HandshakeTimeout time.Duration
+	// IdleTimeout closes a connection with no traffic in either direction for
+	// this long. Keystrokes, screen updates (such as a live order arriving)
+	// and the client's SSH keepalives all count as traffic.
+	IdleTimeout time.Duration
+	// MaxTimeout closes every connection this long after it opened, whatever
+	// it is doing: the hard cap behind IdleTimeout, for sessions kept busy
+	// by keepalives or updates.
+	MaxTimeout time.Duration
+
+	// Per-IP connection limits (see ConnLimiter). Zero turns one off.
+
+	// ConnRatePerMinute is how many new connections an IP may open per
+	// minute on average, with up to ConnBurst at once.
+	ConnRatePerMinute int
+	ConnBurst         int
+	// MaxConnsPerIP is how many connections an IP may have open together.
+	MaxConnsPerIP int
 }
+
+// Default connection time limits. A run is collected in minutes, so these
+// leave lots of room for real use.
+const (
+	DefaultHandshakeTimeout = 30 * time.Second
+	DefaultIdleTimeout      = 30 * time.Minute
+	DefaultMaxTimeout       = 4 * time.Hour
+)
+
+// Default per-IP connection limits. A person rarely needs more than a few
+// sessions; a group behind one shared IP (an office NAT) may need the
+// limits raised.
+const (
+	DefaultConnRatePerMinute = 10
+	DefaultConnBurst         = 10
+	DefaultMaxConnsPerIP     = 20
+)
 
 // Addr returns the host:port the SSH server listens on.
 func (c Config) Addr() string {
@@ -49,7 +95,46 @@ func LoadConfig() Config {
 
 		PublicSSHAddr: os.Getenv("SSH_PUBLIC_ADDR"),
 		WebURL:        os.Getenv("GRUBRUN_WEB_URL"),
+
+		HandshakeTimeout: getDuration("SSH_HANDSHAKE_TIMEOUT", DefaultHandshakeTimeout),
+		IdleTimeout:      getDuration("SSH_IDLE_TIMEOUT", DefaultIdleTimeout),
+		MaxTimeout:       getDuration("SSH_MAX_TIMEOUT", DefaultMaxTimeout),
+
+		ConnRatePerMinute: getInt("SSH_CONN_RATE_PER_MINUTE", DefaultConnRatePerMinute),
+		ConnBurst:         getInt("SSH_CONN_BURST", DefaultConnBurst),
+		MaxConnsPerIP:     getInt("SSH_MAX_CONNS_PER_IP", DefaultMaxConnsPerIP),
 	}
+}
+
+// getInt reads key as a whole number ("0" turns the limit off). If it is
+// unset, empty or invalid, it returns fallback; an invalid value is logged.
+func getInt(key string, fallback int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		log.Warn("ignoring invalid number, using default", "var", key, "value", v, "default", fallback)
+		return fallback
+	}
+	return n
+}
+
+// getDuration reads key as a Go duration such as "30m" or "4h" ("0" turns the
+// limit off). If it is unset, empty or invalid, it returns fallback; an
+// invalid value is logged so a typo doesn't silently remove a limit.
+func getDuration(key string, fallback time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		log.Warn("ignoring invalid duration, using default", "var", key, "value", v, "default", fallback)
+		return fallback
+	}
+	return d
 }
 
 // getEnv returns the value of key, or fallback if it is unset or empty.

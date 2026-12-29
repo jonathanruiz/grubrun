@@ -87,6 +87,16 @@ services:
     cpus: 0.5
     networks:
       - backend
+    healthcheck:
+      # Connects to the SSH port inside the container and waits for the
+      # server's SSH version line. Each check counts against the per-IP
+      # connection limit for 127.0.0.1, so it runs only twice a minute.
+      test: ["CMD", "/app/grubrun-ssh", "healthcheck"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
     depends_on:
       # Wait until the server answers, not just until its container starts.
       server:
