@@ -8,9 +8,36 @@
 
 name: grubrun
 
+# Runtime hardening shared by every service, merged in with `<<: *hardening`.
+x-hardening: &hardening
+  # No container needs any Linux capability: all of them run as non-root
+  # users and listen on ports above 1024.
+  cap_drop:
+    - ALL
+  security_opt:
+    # Block setuid binaries and similar from gaining privileges.
+    - no-new-privileges:true
+  # The image is the app: nothing should write to it at runtime. Services that
+  # need to write get a volume (ssh's host key) or a tmpfs (client's /tmp).
+  read_only: true
+  # Cap the number of processes and threads, so a runaway or fork bomb can't
+  # exhaust the host. Memory and CPU limits are set per service below.
+  pids_limit: 100
+  # Come back after a crash or an out-of-memory kill, and after the Docker
+  # daemon restarts, unless stopped on purpose.
+  restart: unless-stopped
+  # Docker's default json-file log grows without bound. Keep at most three
+  # 10 MB files per container.
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   # Go HTTP/WebSocket backend. Both clients talk to it.
   server:
+    <<: *hardening
     build:
       context: server
       dockerfile: docker/Dockerfile
@@ -19,9 +46,16 @@ services:
       # http://localhost:8000 and ws://localhost:8000/ws directly
       # (client/config.ts).
       - "8000:8000"
+    # Runs are kept in memory, so this also bounds how much state the server
+    # can hold before it is killed and restarted.
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - backend
 
   # SSH client (Wish + Bubble Tea). A second client of the same API.
   ssh:
+    <<: *hardening
     build:
       context: ssh
       dockerfile: docker/Dockerfile
@@ -39,18 +73,40 @@ services:
       # Without it, every redeploy generates a new key and returning users
       # get ssh's "REMOTE HOST IDENTIFICATION HAS CHANGED" warning.
       - ssh-hostkey:/app/.ssh
+    # Each SSH session is a Bubble Tea program, so memory grows with users.
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - backend
     depends_on:
       - server
 
   # React web client, served by nginx.
   client:
+    <<: *hardening
     build:
       context: client
       dockerfile: docker/Dockerfile
     ports:
       - "8080:8080"
+    tmpfs:
+      # nginx-unprivileged keeps its pid file and request temp files here.
+      - /tmp
+    # Only serves static files.
+    mem_limit: 64m
+    cpus: 0.25
+    # The browser reaches the server through its published port, so the
+    # client needs no route to the other containers.
+    networks:
+      - frontend
     depends_on:
       - server
+
+networks:
+  # The server and the SSH client, which calls it at http://server:8000.
+  backend:
+  # The web client alone.
+  frontend:
 
 volumes:
   # The SSH server's host key. `docker compose down` keeps it; only
