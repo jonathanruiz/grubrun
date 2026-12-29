@@ -17,6 +17,9 @@ x-hardening: &hardening
   security_opt:
     # Block setuid binaries and similar from gaining privileges.
     - no-new-privileges:true
+  # The image is the app: nothing should write to it at runtime. Services that
+  # need to write get a volume (ssh's host key) or a tmpfs (client's /tmp).
+  read_only: true
 
 services:
   # Go HTTP/WebSocket backend. Both clients talk to it.
@@ -62,6 +65,9 @@ services:
       dockerfile: docker/Dockerfile
     ports:
       - "8080:8080"
+    tmpfs:
+      # nginx-unprivileged keeps its pid file and request temp files here.
+      - /tmp
     depends_on:
       - server
 
