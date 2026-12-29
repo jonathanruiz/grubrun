@@ -50,6 +50,8 @@ services:
     # can hold before it is killed and restarted.
     mem_limit: 256m
     cpus: 0.5
+    networks:
+      - backend
 
   # SSH client (Wish + Bubble Tea). A second client of the same API.
   ssh:
@@ -74,6 +76,8 @@ services:
     # Each SSH session is a Bubble Tea program, so memory grows with users.
     mem_limit: 256m
     cpus: 0.5
+    networks:
+      - backend
     depends_on:
       - server
 
@@ -91,8 +95,18 @@ services:
     # Only serves static files.
     mem_limit: 64m
     cpus: 0.25
+    # The browser reaches the server through its published port, so the
+    # client needs no route to the other containers.
+    networks:
+      - frontend
     depends_on:
       - server
+
+networks:
+  # The server and the SSH client, which calls it at http://server:8000.
+  backend:
+  # The web client alone.
+  frontend:
 
 volumes:
   # The SSH server's host key. `docker compose down` keeps it; only
