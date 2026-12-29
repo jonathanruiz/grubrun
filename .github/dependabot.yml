@@ -1,0 +1,66 @@
+# Dependabot opens pull requests to keep dependencies current, including the
+# digest and SHA pins in the Dockerfiles and workflows, which would otherwise
+# go stale and miss security fixes. Each PR runs the Security workflow, so an
+# update that brings in a vulnerability fails its checks.
+#
+# Not covered: the Trivy image in .github/workflows/security.yml (Dependabot
+# doesn't update images referenced in workflow steps). Bump it by hand after
+# verifying its signature; see the README's Security section.
+
+version: 2
+
+updates:
+  # Base images in the Dockerfiles (tag and digest).
+  - package-ecosystem: docker
+    directories:
+      - /server/docker
+      - /ssh/docker
+      - /client/docker
+    schedule:
+      interval: weekly
+      day: monday
+    # Wait a week before proposing a new release, so a compromised or broken
+    # one has time to be caught and pulled. Security updates skip the wait.
+    cooldown:
+      default-days: 7
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Actions used by the workflows (pinned to commit SHAs).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Go modules for the server and the SSH client.
+  - package-ecosystem: gomod
+    directories:
+      - /server
+      - /ssh
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The web client's packages (Dependabot reads pnpm-lock.yaml).
+  - package-ecosystem: npm
+    directory: /client
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]

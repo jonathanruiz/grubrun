@@ -44,6 +44,10 @@ USER 65532:65532
 
 # Listen on all interfaces inside the container; everything else comes from
 # the environment (see app/config.go), e.g. GRUBRUN_API_URL.
+# SSH_HOST_KEY_PATH is where the key is kept, not the key: the key is created
+# at runtime in the /app/.ssh volume and never enters the image. Trivy's
+# DS-0031 flags the name because it contains "KEY".
+# trivy:ignore:DS-0031
 ENV SSH_HOST=0.0.0.0 \
     SSH_PORT=23234 \
     SSH_HOST_KEY_PATH=/app/.ssh/id_ed25519

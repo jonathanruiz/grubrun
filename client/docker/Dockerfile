@@ -23,9 +23,16 @@ RUN pnpm build
 
 # ---- Run stage ----
 # nginx-unprivileged runs the master process as the nginx user (uid 101), not
-# root, so it listens on 8080 instead of 80. Pinned by digest; Dependabot keeps
-# it current.
-FROM nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS run
+# root, so it listens on 8080 instead of 80. The -slim variant leaves out the
+# extra modules (njs, xslt, image filter) and their libraries, which this
+# static site doesn't use. Pinned by digest; Dependabot keeps it current.
+FROM nginxinc/nginx-unprivileged:alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7 AS run
+
+# Upstream rebuilds this image only every few weeks, so pull in Alpine's
+# security fixes released since. The only step that runs as root.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 
 # SPA routing config (falls back to index.html for client-side routes).
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
