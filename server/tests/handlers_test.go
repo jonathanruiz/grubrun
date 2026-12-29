@@ -150,3 +150,21 @@ func TestHandleGetOrderRunNotFound(t *testing.T) {
 		t.Fatalf("expected status %d, got %d", http.StatusNotFound, rec.Code)
 	}
 }
+
+func TestHandleCreateOrderRejectsOversizedBody(t *testing.T) {
+	orders := newOrders()
+
+	// Valid JSON, but far over the limit: a 1 MB location.
+	body := `{"name":"Alice","location":"` + strings.Repeat("x", 1<<20) + `","max":5}`
+	req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	app.HandleCreateOrder(rec, req, orders)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected status %d, got %d", http.StatusRequestEntityTooLarge, rec.Code)
+	}
+	if len(orders) != 0 {
+		t.Errorf("expected no orders to be created, got %d", len(orders))
+	}
+}

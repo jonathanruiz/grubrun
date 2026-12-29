@@ -135,3 +135,38 @@ func TestWebSocketDropsUnresponsiveClient(t *testing.T) {
 		return
 	}
 }
+
+// An oversized message closes only the sender's connection; other clients
+// keep receiving broadcasts.
+func TestWebSocketRejectsOversizedMessage(t *testing.T) {
+	orders := newOrders()
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+
+	url := startWSServer(t, app.NewConnectionPool(), orders, 0)
+	attacker := dialWS(t, url)
+	viewer := dialWS(t, url)
+
+	big := `{"orderId":"abc12","name":"Eve","order":"` + strings.Repeat("x", app.MaxMessageSize) + `"}`
+	if err := attacker.WriteMessage(websocket.TextMessage, []byte(big)); err != nil {
+		t.Fatalf("write oversized message: %v", err)
+	}
+
+	attacker.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _, err := attacker.ReadMessage()
+	if !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+		t.Fatalf("expected close 1009 (message too big), got %v", err)
+	}
+
+	// The oversized order must not have been stored.
+	if err := viewer.WriteJSON(app.Order{OrderId: "abc12", Owner: "Bob", Order: "Tacos"}); err != nil {
+		t.Fatalf("viewer write: %v", err)
+	}
+	viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var got map[string]app.OrderRun
+	if err := viewer.ReadJSON(&got); err != nil {
+		t.Fatalf("viewer was disconnected: %v", err)
+	}
+	if o := got["abc12"].Orders; len(o) != 1 || o[0].Owner != "Bob" {
+		t.Fatalf("expected only Bob's order, got %+v", o)
+	}
+}

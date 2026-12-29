@@ -39,6 +39,11 @@ func NewConnectionPool() *ConnectionPool {
 	}
 }
 
+// MaxMessageSize caps a single incoming WebSocket message. Clients only send
+// one order at a time, which is far smaller. A bigger message closes that
+// client's connection (close code 1009, message too big).
+const MaxMessageSize = 4096
+
 // Takes a normal HTTP connection and upgrades it to a WebSocket connection.
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -76,6 +81,9 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 		delete(pool.clients, ws)
 		pool.clientsMu.Unlock()
 	}()
+
+	// Refuse messages larger than any real order before they are buffered.
+	ws.SetReadLimit(MaxMessageSize)
 
 	// Drop the client if it neither sends anything nor answers a ping within
 	// PongWait. Every pong pushes the deadline back.
