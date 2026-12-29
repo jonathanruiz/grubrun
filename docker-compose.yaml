@@ -8,9 +8,20 @@
 
 name: grubrun
 
+# Runtime hardening shared by every service, merged in with `<<: *hardening`.
+x-hardening: &hardening
+  # No container needs any Linux capability: all of them run as non-root
+  # users and listen on ports above 1024.
+  cap_drop:
+    - ALL
+  security_opt:
+    # Block setuid binaries and similar from gaining privileges.
+    - no-new-privileges:true
+
 services:
   # Go HTTP/WebSocket backend. Both clients talk to it.
   server:
+    <<: *hardening
     build:
       context: server
       dockerfile: docker/Dockerfile
@@ -22,6 +33,7 @@ services:
 
   # SSH client (Wish + Bubble Tea). A second client of the same API.
   ssh:
+    <<: *hardening
     build:
       context: ssh
       dockerfile: docker/Dockerfile
@@ -44,6 +56,7 @@ services:
 
   # React web client, served by nginx.
   client:
+    <<: *hardening
     build:
       context: client
       dockerfile: docker/Dockerfile
