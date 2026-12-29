@@ -1,39 +1,17 @@
-# Runs the whole Grub Run stack:
-#
-#   web + api:  http://localhost:8080   (nginx proxies /api and /ws to the server)
-#   ssh:        ssh localhost           (port 22; set SSH_PUBLISH_PORT to change it)
-#
-# Build and start it locally with `docker compose up --build`, or run the
-# published images with `docker compose pull && docker compose up -d`.
-#
-# To deploy it, put any reverse proxy (Traefik, Caddy, nginx, cloudflared...)
-# in front of the web port for TLS, and set the public addresses in a `.env`
-# file (see .env.example). Proxy-specific settings such as labels or networks
-# go in a `docker-compose.override.yaml`, which compose loads automatically
-# and git ignores. See "Deploying" in the README.
+# Grub Run: web + API on http://localhost:8080, SSH on `ssh localhost`.
+# Settings go in `.env` (see .env.example); see "Deploying" in the README.
 
 name: grubrun
 
-# Runtime hardening shared by every service, merged in with `<<: *hardening`.
+# Shared by every service.
 x-hardening: &hardening
-  # No container needs any Linux capability: all of them run as non-root
-  # users and listen on ports above 1024.
   cap_drop:
     - ALL
   security_opt:
-    # Block setuid binaries and similar from gaining privileges.
     - no-new-privileges:true
-  # The image is the app: nothing should write to it at runtime. Services that
-  # need to write get a volume (ssh's host key) or a tmpfs (client's /tmp).
   read_only: true
-  # Cap the number of processes and threads, so a runaway or fork bomb can't
-  # exhaust the host. Memory and CPU limits are set per service below.
   pids_limit: 100
-  # Come back after a crash or an out-of-memory kill, and after the Docker
-  # daemon restarts, unless stopped on purpose.
   restart: unless-stopped
-  # Docker's default json-file log grows without bound. Keep at most three
-  # 10 MB files per container.
   logging:
     driver: json-file
     options:
@@ -41,27 +19,20 @@ x-hardening: &hardening
       max-file: "3"
 
 services:
-  # Go HTTP/WebSocket backend. Both clients talk to it.
   server:
     <<: *hardening
     image: ghcr.io/jonathanruiz/grubrun-server:${GRUBRUN_TAG:-latest}
     build:
       context: server
       dockerfile: docker/Dockerfile
-    # Not published: browsers reach it through the client's nginx (/api, /ws)
-    # and the SSH client over the backend network.
+    # Not published: reached through the client's nginx and the backend network.
     environment:
-      # Browser origins allowed to call the API and open WebSockets: the
-      # public web address in production (e.g. https://grubrun.example.com).
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:5173}
-    # Runs are kept in memory, so this also bounds how much state the server
-    # can hold before it is killed and restarted.
     mem_limit: 256m
     cpus: 0.5
     networks:
       - backend
 
-  # SSH client (Wish + Bubble Tea). A second client of the same API.
   ssh:
     <<: *hardening
     image: ghcr.io/jonathanruiz/grubrun-ssh:${GRUBRUN_TAG:-latest}
@@ -69,35 +40,23 @@ services:
       context: ssh
       dockerfile: docker/Dockerfile
     ports:
-      # Published on the host's port 22 so people can just `ssh <host>`. The
-      # container keeps listening on 23234, so it needs no privileges to bind
-      # a low port. If 22 is taken (by the machine's own sshd), set
-      # SSH_PUBLISH_PORT, e.g. `SSH_PUBLISH_PORT=2222 docker compose up`.
       - "${SSH_PUBLISH_PORT:-22}:23234"
     environment:
-      # The backend, over the compose network.
       GRUBRUN_API_URL: http://server:8000
-      # Shown in share hints after creating a run; they must be addresses
-      # people can reach, not compose service names.
       SSH_PUBLIC_ADDR: ${SSH_PUBLIC_ADDR:-localhost:${SSH_PUBLISH_PORT:-22}}
       GRUBRUN_WEB_URL: ${GRUBRUN_WEB_URL:-http://localhost:8080}
     volumes:
-      # Keep the SSH host key across container rebuilds and recreates.
-      # Without it, every redeploy generates a new key and returning users
-      # get ssh's "REMOTE HOST IDENTIFICATION HAS CHANGED" warning.
+      # Host key; deleting it makes returning users see a changed-key warning.
       - ssh-hostkey:/app/.ssh
-    # Each SSH session is a Bubble Tea program, so memory grows with users.
     mem_limit: 256m
     cpus: 0.5
     networks:
       - backend
     depends_on:
-      # Wait until the server answers, not just until its container starts.
       server:
         condition: service_healthy
 
-  # React web client, served by nginx, which also proxies /api and /ws to the
-  # server. The one HTTP entry point: put a reverse proxy in front of it.
+  # Serves the React app and proxies /api and /ws to the server.
   client:
     <<: *hardening
     image: ghcr.io/jonathanruiz/grubrun-client:${GRUBRUN_TAG:-latest}
@@ -105,33 +64,21 @@ services:
       context: client
       dockerfile: docker/Dockerfile
     ports:
-      # Set WEB_PUBLISH=127.0.0.1:8080 when a reverse proxy runs on the same
-      # host, so the plain-HTTP port isn't reachable from outside.
       - "${WEB_PUBLISH:-8080}:8080"
     tmpfs:
-      # nginx-unprivileged keeps its pid file and request temp files here.
-      - /tmp
-    # Serves static files and proxies API requests.
+      - /tmp # nginx pid and temp files
     mem_limit: 64m
     cpus: 0.25
-    # frontend faces the reverse proxy; backend reaches the server.
     networks:
       - frontend
       - backend
     depends_on:
-      # Wait until the server answers, not just until its container starts.
       server:
         condition: service_healthy
 
 networks:
-  # The server, the SSH client and the web client's nginx, which all reach
-  # the server at http://server:8000.
   backend:
-  # The web client, the only service a reverse proxy needs to reach. Attach
-  # your proxy's network to the client in docker-compose.override.yaml.
-  frontend:
+  frontend: # attach your reverse proxy's network here via an override file
 
 volumes:
-  # The SSH server's host key. `docker compose down` keeps it; only
-  # `docker compose down -v` removes it, which changes the server's identity.
   ssh-hostkey:
