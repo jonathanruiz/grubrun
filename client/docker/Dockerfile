@@ -22,13 +22,18 @@ COPY . .
 RUN pnpm build
 
 # ---- Run stage ----
-FROM nginx:alpine AS run
+# nginx-unprivileged runs the master process as the nginx user (uid 101), not
+# root, so it listens on 8080 instead of 80. Pinned by digest; Dependabot keeps
+# it current.
+FROM nginxinc/nginx-unprivileged:alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e AS run
 
 # SPA routing config (falls back to index.html for client-side routes).
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
-EXPOSE 80
+USER 101
+
+EXPOSE 8080
 
 CMD ["nginx", "-g", "daemon off;"]
