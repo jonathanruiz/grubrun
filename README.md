@@ -1,0 +1,156 @@
+# Grub Run
+
+Organize a group food order. One person starts a run (where they're going and
+how many orders they can carry), shares its ID, and everyone else adds their
+order. Everyone watching the run sees new orders arrive live.
+
+There are two ways in, and they share the same runs:
+
+- **Web:** a React app in the browser.
+- **SSH:** a terminal app, with nothing to install: `ssh -p 23234 localhost`.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    browser["Browser"]
+    terminal["Terminal<br/><code>ssh -p 23234 host</code>"]
+    web["Web client<br/>nginx :8080"]
+    ssh["SSH client<br/>Wish + Bubble Tea :23234"]
+    server["Server :8000<br/>runs kept in memory"]
+
+    web -. "serves the React app" .-> browser
+    browser -- "HTTP + WebSocket" --> server
+    terminal -- "SSH" --> ssh
+    ssh -- "HTTP + WebSocket" --> server
+```
+
+Both clients use the server's API, and nothing else:
+
+| Endpoint                        | Used for                       |
+| ------------------------------- | ------------------------------ |
+| `POST /api/createOrder`         | Starting a run                 |
+| `GET /api/getOrderRun?orderId=` | Loading a run, checking an ID  |
+| `/ws`                           | Live updates and adding orders |
+
+The server keeps runs in memory, so restarting it clears them.
+
+| Folder              | What it is                                           | Built with                                |
+| ------------------- | ---------------------------------------------------- | ----------------------------------------- |
+| [`server/`](server) | HTTP and WebSocket backend                           | Go                                        |
+| [`client/`](client) | Web client                                           | React, Vite, Tailwind; served by nginx    |
+| [`ssh/`](ssh)       | SSH client ([README](ssh/README.md))                 | Go, Wish, Bubble Tea, Huh, Lip Gloss      |
+
+## Running everything
+
+With Docker, from the repository root:
+
+```sh
+docker compose up --build
+```
+
+| What | Where                    |
+| ---- | ------------------------ |
+| Web  | <http://localhost:8080>  |
+| SSH  | `ssh -p 23234 localhost` |
+| API  | <http://localhost:8000>  |
+
+Stop it with `docker compose down`.
+
+## Trying it out
+
+With the stack running, open two terminals and a browser:
+
+1. In the first terminal, `ssh -p 23234 ada@localhost` and start a run. Note
+   its ID and the web link on the share screen.
+2. In the second, `ssh -p 23234 bo@localhost` and join the run with its ID.
+3. Add an order as `bo`. It appears on `ada`'s screen right away.
+4. Open the web link in the browser and add an order there. It appears in
+   both terminals.
+5. Run `docker compose restart server`. The terminals show
+   `○ reconnecting…`, then "This run no longer exists", because the restart
+   cleared the server's memory.
+
+## Developing
+
+Each part runs on its own for development. Start the server first; both
+clients expect it at `localhost:8000`.
+
+| Part   | Requires   | Run                                 | Test                    |
+| ------ | ---------- | ----------------------------------- | ----------------------- |
+| Server | Go 1.25+   | `cd server && go run .`             | `cd server && go test ./...` |
+| Web    | Node, pnpm | `cd client && pnpm install && pnpm dev` (<http://localhost:5173>) | `cd client && pnpm test` |
+| SSH    | Go 1.26+   | `cd ssh && go run .`                | `cd ssh && go test ./...` |
+
+See [`ssh/README.md`](ssh/README.md) for the SSH client's keys, tests and
+code layout.
+
+## Deploying
+
+`docker-compose.yaml` is set up for running on your own machine. To run it on
+a server for other people, change the settings below.
+
+### SSH host key
+
+The SSH client's host key is its identity: `ssh` remembers it, and if it
+changes, returning users get a "REMOTE HOST IDENTIFICATION HAS CHANGED"
+warning. The key is created on first start and kept in the `ssh-hostkey`
+volume, so it survives rebuilds, restarts and `docker compose down`.
+
+`docker compose down -v` deletes the volume, and with it the key. Avoid it
+on a deployed server, or back the key up first:
+
+```sh
+docker compose cp ssh:/app/.ssh ./ssh-hostkey-backup
+```
+
+### SSH port
+
+The SSH client listens on port 23234, so people connect with
+`ssh -p 23234 your-host`. To let them type just `ssh your-host`, publish it
+on port 22 instead:
+
+```yaml
+  ssh:
+    ports:
+      - "22:23234"
+```
+
+Port 22 is usually taken by the machine's own SSH server, so move that one
+to another port first, and make sure you can still log in on it before
+switching.
+
+### SSH client settings
+
+Set these on the `ssh` service. The last two are only shown to people, in the
+share hints after starting a run, so they must be public addresses.
+
+| Variable            | Default                 | Set it to                                                          |
+| ------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `GRUBRUN_API_URL`   | `http://localhost:8000` | The server, as the SSH container reaches it (`http://server:8000`) |
+| `SSH_HOST`          | `0.0.0.0`               | Leave as is                                                        |
+| `SSH_PORT`          | `23234`                 | Leave as is; change the published port instead                     |
+| `SSH_HOST_KEY_PATH` | `/app/.ssh/id_ed25519`  | Leave as is; it's inside the volume                                |
+| `SSH_PUBLIC_ADDR`   | _(unset)_               | What people SSH to, e.g. `grubrun.example.com:23234`, or just `grubrun.example.com` on port 22 |
+| `GRUBRUN_WEB_URL`   | _(unset)_               | The web client's public URL, e.g. `https://grubrun.example.com`    |
+
+If `SSH_PUBLIC_ADDR` or `GRUBRUN_WEB_URL` is unset, that share hint is hidden
+rather than shown wrong.
+
+### Known limits
+
+- **Runs live in memory.** Restarting or redeploying the server clears every
+  run. The SSH client reconnects and says the run no longer exists; the web
+  client shows an empty page until reloaded.
+- **The web client only works on localhost.** It calls
+  `http://localhost:8000` (`client/config.ts`) and `ws://localhost:8000/ws`
+  (`client/src/components/OrderCollect.tsx`) from the browser, so on any
+  other machine it can't reach the server. Serving it from a real domain
+  needs those made configurable first. The SSH client doesn't have this
+  problem; it reaches the server over the Docker network.
+- **The order limit is checked by the clients, not the server.** Both
+  clients stop taking orders once a run is full, but two orders sent at the
+  same moment can both get in.
+- **There is no authentication.** Anyone who can reach the server can start
+  or join a run, on the web or over SSH, under any name. The server also
+  accepts requests from any origin (CORS and WebSocket).
