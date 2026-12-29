@@ -129,6 +129,14 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 			break
 		}
 
+		// Drop orders that break the field limits. Clients expect every
+		// message from the server to be the runs map, so there is no error
+		// reply: the order is skipped and the connection stays open.
+		if err := order.Validate(); err != nil {
+			log.Warn("rejected order", "run", order.OrderId, "err", err)
+			continue
+		}
+
 		// Get the orders object from the orders map using the orderId as the key
 		ordersMu.Lock()
 		orderRuns, exists := orders[order.OrderId]
@@ -136,6 +144,15 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 			ordersMu.Unlock()
 			http.Error(w, "Order not found", http.StatusNotFound)
 			return
+		}
+
+		// Clients hide the order form once a run is full, but two people
+		// can still send the last order at the same moment. Checking under
+		// the lock lets exactly one of them in.
+		if len(orderRuns.Orders) >= orderRuns.MaxOrder {
+			ordersMu.Unlock()
+			log.Warn("rejected order", "run", order.OrderId, "err", ErrRunFull)
+			continue
 		}
 
 		// Append the new order to the Orders slice

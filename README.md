@@ -148,9 +148,6 @@ rather than shown wrong.
   other machine it can't reach the server. Serving it from a real domain
   needs those made configurable first. The SSH client doesn't have this
   problem; it reaches the server over the Docker network.
-- **The order limit is checked by the clients, not the server.** Both
-  clients stop taking orders once a run is full, but two orders sent at the
-  same moment can both get in.
 - **There is no authentication.** Anyone who can reach the server can start
   or join a run, on the web or over SSH, under any name. The server also
   accepts requests from any origin (CORS and WebSocket).

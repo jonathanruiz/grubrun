@@ -170,3 +170,71 @@ func TestWebSocketRejectsOversizedMessage(t *testing.T) {
 		t.Fatalf("expected only Bob's order, got %+v", o)
 	}
 }
+
+// readRuns reads the next broadcast, failing the test if none arrives.
+func readRuns(t *testing.T, conn *websocket.Conn) map[string]app.OrderRun {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var got map[string]app.OrderRun
+	if err := conn.ReadJSON(&got); err != nil {
+		t.Fatalf("read broadcast: %v", err)
+	}
+	return got
+}
+
+// An invalid order is dropped without closing the connection.
+func TestWebSocketDropsInvalidOrder(t *testing.T) {
+	orders := newOrders()
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+
+	conn := dialWS(t, startWSServer(t, app.NewConnectionPool(), orders, 0))
+
+	if err := conn.WriteJSON(app.Order{OrderId: "abc12", Owner: "Eve", Order: strings.Repeat("x", app.MaxOrderLength+1)}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := conn.WriteJSON(app.Order{OrderId: "abc12", Owner: " Bob ", Order: "Tacos"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// The only broadcast is for Bob's order, stored trimmed.
+	got := readRuns(t, conn)
+	if o := got["abc12"].Orders; len(o) != 1 || o[0].Owner != "Bob" {
+		t.Fatalf("expected only Bob's order, got %+v", o)
+	}
+}
+
+// Orders past a run's max are rejected, even when they race for the last
+// slot from many connections at once.
+func TestWebSocketRejectsOrdersWhenRunIsFull(t *testing.T) {
+	const max = 3
+	const senders = 10
+
+	orders := newOrders()
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: max, Orders: []app.Order{}}
+	url := startWSServer(t, app.NewConnectionPool(), orders, 0)
+
+	conns := make([]*websocket.Conn, senders)
+	for i := range conns {
+		conns[i] = dialWS(t, url)
+	}
+	for i, c := range conns {
+		go c.WriteJSON(app.Order{OrderId: "abc12", Owner: "Bob", Order: "Taco " + string(rune('A'+i))})
+	}
+
+	// Each accepted order produces one broadcast to every client; read the
+	// first client's until the run is full.
+	var got map[string]app.OrderRun
+	for i := 0; i < max; i++ {
+		got = readRuns(t, conns[0])
+	}
+	if n := len(got["abc12"].Orders); n != max {
+		t.Fatalf("expected %d orders, got %d", max, n)
+	}
+
+	// No further broadcast should follow: every other order was rejected.
+	conns[0].SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	var extra map[string]app.OrderRun
+	if err := conns[0].ReadJSON(&extra); err == nil {
+		t.Fatalf("got a broadcast past the max: %d orders", len(extra["abc12"].Orders))
+	}
+}

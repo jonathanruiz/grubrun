@@ -37,11 +37,14 @@ func HandleCreateOrder(w http.ResponseWriter, r *http.Request, orders map[string
 		return
 	}
 
-	// Ensure Orders is a non-nil slice so it serializes as [] rather than null
-	// for a run that has no orders yet.
-	if orderRun.Orders == nil {
-		orderRun.Orders = []Order{}
+	if err := orderRun.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
+
+	// A new run starts empty: orders only arrive over the WebSocket, where
+	// they are validated. The empty slice serializes as [] rather than null.
+	orderRun.Orders = []Order{}
 
 	// Assign a unique order id and store the run. Generating the id under the
 	// lock and retrying on the rare chance of a collision keeps two concurrent
