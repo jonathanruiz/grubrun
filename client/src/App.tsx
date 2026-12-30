@@ -3,6 +3,7 @@ import Home from "./components/Home";
 import OrderRunForm from "./components/OrderRunForm";
 import OrderRunSubmitted from "./components/OrderRunSubmitted";
 import OrderCollect from "./components/OrderCollect";
+import NotFound from "./components/NotFound";
 
 function App() {
   return (
@@ -20,6 +21,7 @@ function App() {
               element={<OrderRunSubmitted />}
             />
             <Route path="/order/:orderId" element={<OrderCollect />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </div>
       </div>
