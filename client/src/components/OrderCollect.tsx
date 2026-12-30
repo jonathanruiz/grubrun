@@ -172,6 +172,12 @@ const OrderCollect = () => {
               {orderRun?.[orderId]?.location}
             </span>
           </h2>
+          <p className="text-gray-500 text-sm mb-4">
+            Order code:{" "}
+            <code className="select-all font-mono font-bold text-gray-800 bg-gray-100 px-2 py-1 rounded">
+              {orderId}
+            </code>
+          </p>
           <form
             className="flex flex-col space-y-4"
             onSubmit={onSubmit}
@@ -231,22 +237,17 @@ const OrderCollect = () => {
             </tr>
           </thead>
           <tbody>
-            {
-              // @ts-expect-error - orderRun is not null
-              orderRun?.[orderId]?.orders?.map((order: Order) => (
-                <tr
-                  className="border-b-2 border-gray-200 py-2"
-                  key={order.name}
-                >
-                  <td className="w-1/2 text-gray-700 text-sm py-2">
-                    {order.name}
-                  </td>
-                  <td className="w-1/2 text-gray-700 text-sm py-2">
-                    {order.order}
-                  </td>
-                </tr>
-              ))
-            }
+            {// @ts-expect-error - orderRun is not null
+            orderRun?.[orderId]?.orders?.map((order: Order) => (
+              <tr className="border-b-2 border-gray-200 py-2" key={order.name}>
+                <td className="w-1/2 text-gray-700 text-sm py-2">
+                  {order.name}
+                </td>
+                <td className="w-1/2 text-gray-700 text-sm py-2">
+                  {order.order}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
