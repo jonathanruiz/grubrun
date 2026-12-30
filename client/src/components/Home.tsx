@@ -28,7 +28,7 @@ const Home = () => {
       <section className="flex flex-col space-y-4">
         <h2 className="text-2xl font-bold">Join an order run</h2>
         <p className="text-gray-700">
-          Got a code or link from a friend? Enter it to add your order.
+          Got a code from a friend? Enter it to add your order.
         </p>
         <JoinOrderForm />
       </section>

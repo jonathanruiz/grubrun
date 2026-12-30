@@ -66,7 +66,7 @@ const JoinOrderForm = () => {
         id="code"
         className="border p-2"
         type="text"
-        placeholder="Enter the order code or link"
+        placeholder="Enter the order code"
         {...register("code")}
       />
       {errors.code && <p className="text-red-500">{errors.code.message}</p>}
