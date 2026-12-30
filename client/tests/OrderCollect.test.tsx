@@ -80,6 +80,7 @@ function renderCollect() {
 }
 
 // Fire the component's onopen handler and let the fetch promise chain settle.
+// The run is fetched on mount, so this mostly just flushes pending updates.
 async function openSocket() {
   await act(async () => {
     MockWebSocket.latest().onopen?.()
@@ -163,6 +164,56 @@ describe('OrderCollect', () => {
       await screen.findByText('Maximum number of orders reached for this run.')
     ).toBeInTheDocument()
     expect(screen.queryByText(ORDER_ID)).not.toBeInTheDocument()
+  })
+
+  it('fetches the run on mount without waiting for the socket to open', async () => {
+    const fetchMock = stubFetch(makeRun())
+    renderCollect()
+
+    // onopen never fires, yet the run is fetched and the location renders.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Taco Place')).toBeInTheDocument()
+  })
+
+  it('keeps socket data that arrived before the fetch resolved', async () => {
+    // Hold the fetch open so a socket snapshot can land first.
+    let resolveFetch!: (value: unknown) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockReturnValue(new Promise((resolve) => { resolveFetch = resolve }))
+    )
+    renderCollect()
+
+    const fresher = makeRun({
+      orders: [{ name: 'Bob', order: 'Burrito' }, { name: 'Carol', order: 'Tacos' }],
+    })
+    await act(async () => {
+      MockWebSocket.latest().onmessage?.({ data: JSON.stringify(runResponse(fresher)) })
+    })
+
+    // The fetch answers with an older copy holding only Bob's order.
+    await act(async () => {
+      resolveFetch({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(runResponse(makeRun())),
+      })
+    })
+
+    expect(await screen.findByText('Carol')).toBeInTheDocument()
+    expect(screen.getByText('Bob')).toBeInTheDocument()
+  })
+
+  it('still shows the run when the socket errors', async () => {
+    stubFetch(makeRun())
+    renderCollect()
+
+    await act(async () => {
+      MockWebSocket.latest().onerror?.(new Event('error'))
+    })
+
+    expect(await screen.findByText('Taco Place')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('renders nothing until the run has loaded', () => {

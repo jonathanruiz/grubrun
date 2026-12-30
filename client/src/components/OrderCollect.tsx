@@ -40,37 +40,56 @@ const OrderCollect = () => {
   const maxReached = !!run && (run.orders?.length ?? 0) >= run.max;
 
   useEffect(() => {
+    // Set on cleanup so a fetch that settles after unmount, or after orderId
+    // changes, doesn't touch state.
+    let ignore = false;
+
+    // Open the socket and fetch the run in parallel rather than waiting for
+    // the socket first: the page renders as soon as the fetch lands. The
+    // server sends each new socket a snapshot once it is registered, so no
+    // update is lost between the fetch and the subscription.
     const websocket = new WebSocket(config.wsUrl());
+
+    fetch(
+      `${API_BASE_URL}/api/getOrderRun?orderId=${encodeURIComponent(orderId ?? "")}`,
+      {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+        },
+      },
+    )
+      .then(async (res) => {
+        if (ignore) return;
+        // The server answers 404 for a run that doesn't exist; there are
+        // no updates to wait for, so drop the socket too.
+        if (res.status === 404) {
+          setLoadState("notFound");
+          websocket.close();
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(`getOrderRun failed with status ${res.status}`);
+        }
+        const data = await res.json();
+        if (ignore) return;
+        // Socket data is never older than the fetch (the snapshot is taken
+        // after the socket is registered, and every later change is
+        // broadcast), so keep it if it has already arrived.
+        setOrderRun((orderRun) =>
+          // @ts-expect-error - orderRun is not null
+          orderId && orderRun?.[orderId] ? orderRun : { ...orderRun, ...data },
+        );
+        setLoadState("loaded");
+      })
+      .catch((err) => {
+        if (ignore) return;
+        console.error("Error was thrown:", err);
+        setLoadState("error");
+      });
 
     websocket.onopen = () => {
       console.log("WebSocket connection opened");
-      fetch(
-        `${API_BASE_URL}/api/getOrderRun?orderId=${encodeURIComponent(orderId ?? "")}`,
-        {
-          method: "GET",
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      )
-        .then(async (res) => {
-          // The server answers 404 for a run that doesn't exist; there are
-          // no updates to wait for, so drop the socket too.
-          if (res.status === 404) {
-            setLoadState("notFound");
-            websocket.close();
-            return;
-          }
-          if (!res.ok) {
-            throw new Error(`getOrderRun failed with status ${res.status}`);
-          }
-          setOrderRun(await res.json());
-          setLoadState("loaded");
-        })
-        .catch((err) => {
-          console.error("Error was thrown:", err);
-          setLoadState("error");
-        });
     };
 
     websocket.onmessage = (message) => {
@@ -84,15 +103,15 @@ const OrderCollect = () => {
     };
 
     websocket.onerror = (error) => {
+      // The page renders from the fetch, so a socket failure only stops
+      // live updates; it doesn't hide a run that loaded fine.
       console.log("WebSocket error:", error);
-      // The run is fetched once the socket opens, so a socket that fails
-      // first would otherwise leave the page loading forever.
-      setLoadState((state) => (state === "loading" ? "error" : state));
     };
 
     wsRef.current = websocket;
 
     return () => {
+      ignore = true;
       console.log("Closing WebSocket connection");
       websocket.close();
     };
