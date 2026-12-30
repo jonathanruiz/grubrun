@@ -126,10 +126,12 @@ type Subscription struct {
 }
 
 // Subscribe opens a WebSocket to the backend and returns a Subscription for
-// orderID. The server sends nothing on connect, so callers should call
-// GetOrderRun after Subscribe (not before) to load the current state without
-// missing an update that lands in between. The subscription ends when ctx is
-// cancelled, Close is called, or the connection drops.
+// orderID. The server sends every run on connect, so the first update is the
+// run's current state if it exists. Callers should still call GetOrderRun
+// after Subscribe: it reports a run that doesn't exist (ErrRunNotFound), which
+// the subscription can't, since it skips broadcasts without its run. The
+// subscription ends when ctx is cancelled, Close is called, or the connection
+// drops.
 func (c *Client) Subscribe(ctx context.Context, orderID string) (*Subscription, error) {
 	wsURL, err := c.wsURL()
 	if err != nil {
