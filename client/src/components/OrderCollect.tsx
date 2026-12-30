@@ -9,13 +9,19 @@ import {
   OrderFormSchema,
 } from "../models/schemas";
 import config from "../../config";
+import NotFound from "./NotFound";
 
 const API_BASE_URL = config.api.baseUrl;
+
+// Where the initial fetch of the run stands. Nothing renders until the run
+// has loaded, so a missing run never flashes an empty order form.
+type LoadState = "loading" | "loaded" | "notFound" | "error";
 
 const OrderCollect = () => {
   const { orderId } = useParams<{ orderId: string }>();
   const wsRef = useRef<WebSocket>(undefined);
   const [orderRun, setOrderRun] = useState<OrderRunProps>();
+  const [loadState, setLoadState] = useState<LoadState>("loading");
 
   const {
     register,
@@ -38,29 +44,32 @@ const OrderCollect = () => {
 
     websocket.onopen = () => {
       console.log("WebSocket connection opened");
-      fetch(`${API_BASE_URL}/api/getOrderRun?orderId=${orderId}`, {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
+      fetch(
+        `${API_BASE_URL}/api/getOrderRun?orderId=${encodeURIComponent(orderId ?? "")}`,
+        {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+          },
         },
-      })
-        .then((res) => {
-          console.log("Server response:", res);
-          return res.json();
-        })
-        .catch((err) => {
-          console.error("Error was thrown:", err);
-        })
-        .then((data) => {
-          if (orderId) {
-            setOrderRun(data);
-            console.log("Here is the data from GET: ", data);
-          } else {
-            console.error("orderId is undefined");
+      )
+        .then(async (res) => {
+          // The server answers 404 for a run that doesn't exist; there are
+          // no updates to wait for, so drop the socket too.
+          if (res.status === 404) {
+            setLoadState("notFound");
+            websocket.close();
+            return;
           }
+          if (!res.ok) {
+            throw new Error(`getOrderRun failed with status ${res.status}`);
+          }
+          setOrderRun(await res.json());
+          setLoadState("loaded");
         })
         .catch((err) => {
           console.error("Error was thrown:", err);
+          setLoadState("error");
         });
     };
 
@@ -76,6 +85,9 @@ const OrderCollect = () => {
 
     websocket.onerror = (error) => {
       console.log("WebSocket error:", error);
+      // The run is fetched once the socket opens, so a socket that fails
+      // first would otherwise leave the page loading forever.
+      setLoadState((state) => (state === "loading" ? "error" : state));
     };
 
     wsRef.current = websocket;
@@ -125,6 +137,25 @@ const OrderCollect = () => {
   // here despite react-hooks/refs flagging the ref passing through handleSubmit.
   // eslint-disable-next-line react-hooks/refs
   const onSubmit = handleSubmit(submitForm);
+
+  if (loadState === "loading") {
+    return null;
+  }
+  if (loadState === "notFound") {
+    return (
+      <NotFound
+        title="Order run not found"
+        message={`There's no order run with the code ${orderId}. Check the link, or head back home to start or join one.`}
+      />
+    );
+  }
+  if (loadState === "error") {
+    return (
+      <p className="text-red-500" role="alert">
+        Couldn't load this order run. Try refreshing the page.
+      </p>
+    );
+  }
 
   return (
     <>

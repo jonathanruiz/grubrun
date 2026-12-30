@@ -50,7 +50,20 @@ function makeRun(overrides: Partial<OrderRunProps> = {}): OrderRunProps {
 // Stub fetch so the on-open GET resolves to the given run.
 function stubFetch(run: OrderRunProps) {
   const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
     json: () => Promise.resolve(runResponse(run)),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+// Stub fetch so the on-open GET answers with an error status and no run.
+function stubFetchStatus(status: number) {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: false,
+    status,
+    json: () => Promise.reject(new Error('not JSON')),
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -128,6 +141,36 @@ describe('OrderCollect', () => {
       await screen.findByText('Maximum number of orders reached for this run.')
     ).toBeInTheDocument()
     // The order form is not rendered in the max-reached state.
+    expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
+  })
+
+  it('renders nothing until the run has loaded', () => {
+    stubFetch(makeRun())
+    const { container } = renderCollect()
+
+    // The socket hasn't opened, so the run hasn't been fetched yet.
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows not found and no form when the run does not exist', async () => {
+    stubFetchStatus(404)
+    renderCollect()
+    await openSocket()
+
+    expect(
+      await screen.findByRole('heading', { name: /order run not found/i })
+    ).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(ORDER_ID))).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
+    expect(MockWebSocket.latest().close).toHaveBeenCalled()
+  })
+
+  it('shows an error and no form when the run cannot be loaded', async () => {
+    stubFetchStatus(500)
+    renderCollect()
+    await openSocket()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load/i)
     expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
   })
 
