@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseOrderId } from "./orderId";
 
 export interface OrderRunFormProps {
   name: string;
@@ -52,4 +53,21 @@ export const OrderRunFormSchema = z.object({
 export const OrderFormSchema = z.object({
   name: text("Name", LIMITS.name),
   order: text("Order", LIMITS.order),
+});
+
+export interface JoinOrderFormProps {
+  code: string;
+}
+
+// The join form takes the order code or the whole share link; parseOrderId
+// pulls the id out of either.
+export const JoinOrderFormSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(1, "Order code is required")
+    .refine(
+      (value) => parseOrderId(value) !== undefined,
+      "Enter the 5-character order code or the order link",
+    ),
 });
