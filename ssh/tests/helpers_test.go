@@ -19,9 +19,9 @@ const recvTimeout = 2 * time.Second
 
 // fakeBackend is an in-process stand-in for the grubrun server. It speaks the
 // same HTTP and WebSocket API, including the real server's quirks: run ids are
-// assigned by the server, getOrderRun wraps the run in a map keyed by id, every
-// WebSocket broadcast carries every run, and an order for an unknown run drops
-// the connection.
+// assigned by the server, getOrderRun wraps the run in a map keyed by id, a new
+// WebSocket is sent every run on connect, every broadcast carries every run,
+// and an order for an unknown run drops the connection.
 type fakeBackend struct {
 	srv *httptest.Server
 
@@ -221,7 +221,14 @@ func (fb *fakeBackend) handleWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	// Like the real server, send the current runs and register for
+	// broadcasts in one step, so nothing lands in between.
 	fb.mu.Lock()
+	if err := conn.WriteJSON(fb.runs); err != nil {
+		fb.mu.Unlock()
+		conn.Close()
+		return
+	}
 	fb.conns[conn] = true
 	fb.mu.Unlock()
 

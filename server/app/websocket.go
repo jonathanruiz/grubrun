@@ -77,9 +77,15 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 	// Close the connection when the function returns
 	defer ws.Close()
 
-	pool.clientsMu.Lock()
-	pool.clients[ws] = true
-	pool.clientsMu.Unlock()
+	// Send the client the current runs and register it for broadcasts in one
+	// step. Holding ordersMu means no order can land between the snapshot and
+	// the registration, so the client misses nothing; holding clientsMu keeps
+	// this write from racing a broadcast's write to the same connection. The
+	// locks are taken in the same order as HandleBroadcast.
+	if err := pool.register(ws, orders); err != nil {
+		log.Warn(err)
+		return
+	}
 
 	// Stop broadcasting to this client once it has gone.
 	defer func() {
@@ -172,6 +178,24 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 		// includes the sender, so there is no need to write to ws separately.
 		pool.HandleBroadcast(orders)
 	}
+}
+
+// register writes the current orders to ws and adds it to the clients that
+// receive broadcasts. See HandleConnections for why both happen under the
+// locks.
+func (pool *ConnectionPool) register(ws *websocket.Conn, orders map[string]OrderRun) error {
+	ordersMu.RLock()
+	defer ordersMu.RUnlock()
+
+	pool.clientsMu.Lock()
+	defer pool.clientsMu.Unlock()
+
+	ws.SetWriteDeadline(time.Now().Add(pool.WriteWait))
+	if err := ws.WriteJSON(orders); err != nil {
+		return err
+	}
+	pool.clients[ws] = true
+	return nil
 }
 
 // HandleBroadcast sends the current orders to every connected WebSocket client.

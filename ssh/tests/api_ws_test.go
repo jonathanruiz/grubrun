@@ -28,6 +28,7 @@ func TestSubscribeSendAndReceive(t *testing.T) {
 	run := fb.addRun(app.OrderRun{Owner: "Ada", MaxOrder: 3})
 	sub := subscribe(t, context.Background(), fb.client(), run.OrderId)
 	fb.waitForConns(t, 1)
+	recvUpdate(t, sub) // the snapshot sent on connect
 
 	// OrderId is deliberately left blank: Send fills it in.
 	if err := sub.Send(app.Order{Owner: "Bo", Order: "al pastor"}); err != nil {
@@ -57,6 +58,8 @@ func TestSubscribeAllSubscribersReceive(t *testing.T) {
 	sender := subscribe(t, ctx, c, run.OrderId)
 	watcher := subscribe(t, ctx, c, run.OrderId)
 	fb.waitForConns(t, 2)
+	recvUpdate(t, sender) // the snapshots sent on connect
+	recvUpdate(t, watcher)
 
 	sender.Send(app.Order{Owner: "Bo", Order: "al pastor"})
 
@@ -77,16 +80,16 @@ func TestSubscribeIgnoresOtherRuns(t *testing.T) {
 	subB := subscribe(t, ctx, c, runB.OrderId)
 	fb.waitForConns(t, 2)
 
-	// The server broadcasts every run, so B's first broadcast carries B's
-	// current state. That first one is delivered: B has nothing to compare
-	// it with yet.
-	subA.Send(app.Order{Owner: "Cy", Order: "carnitas"})
+	// Each subscriber first gets the snapshot sent on connect, which
+	// carries every run; B must pick out only its own.
 	recvUpdate(t, subA)
 	if got := recvUpdate(t, subB); got.OrderId != runB.OrderId {
 		t.Fatalf("B got update for run %q, want only its own run %q", got.OrderId, runB.OrderId)
 	}
 
 	// After that, changes to A must not wake B.
+	subA.Send(app.Order{Owner: "Cy", Order: "carnitas"})
+	recvUpdate(t, subA)
 	subA.Send(app.Order{Owner: "Di", Order: "asada"})
 	recvUpdate(t, subA)
 	expectNoUpdate(t, subB, quietWait)
@@ -98,8 +101,7 @@ func TestSubscribeDropsUnchangedBroadcasts(t *testing.T) {
 	sub := subscribe(t, context.Background(), fb.client(), run.OrderId)
 	fb.waitForConns(t, 1)
 
-	fb.broadcast()
-	recvUpdate(t, sub) // first state is always delivered
+	recvUpdate(t, sub) // the snapshot sent on connect is always delivered
 
 	fb.broadcast()
 	fb.broadcast()
@@ -108,6 +110,20 @@ func TestSubscribeDropsUnchangedBroadcasts(t *testing.T) {
 	sub.Send(app.Order{Owner: "Bo", Order: "al pastor"})
 	if got := recvUpdate(t, sub); len(got.Orders) != 1 {
 		t.Fatalf("a real change should still be delivered, got %+v", got)
+	}
+}
+
+// The server sends every run on connect, so a subscriber sees its run's
+// current state without waiting for a change.
+func TestSubscribeReceivesSnapshotOnConnect(t *testing.T) {
+	fb := newFakeBackend(t)
+	run := fb.addRun(app.OrderRun{Owner: "Ada", Location: "Taqueria", MaxOrder: 3})
+	fb.appendOrder(run.OrderId, app.Order{OrderId: run.OrderId, Owner: "Bo", Order: "al pastor"})
+	sub := subscribe(t, context.Background(), fb.client(), run.OrderId)
+
+	got := recvUpdate(t, sub)
+	if got.OrderId != run.OrderId || got.Location != "Taqueria" || len(got.Orders) != 1 {
+		t.Fatalf("snapshot = %+v, want run %q with 1 order", got, run.OrderId)
 	}
 }
 

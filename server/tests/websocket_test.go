@@ -26,8 +26,9 @@ func startWSServer(t *testing.T, pool *app.ConnectionPool, orders map[string]app
 	return "ws" + strings.TrimPrefix(srv.URL, "http")
 }
 
-// dialWS opens a WebSocket client connection to url.
-func dialWS(t *testing.T, url string) *websocket.Conn {
+// dialRawWS opens a WebSocket client connection to url and leaves every
+// message, the initial snapshot included, for the caller to read.
+func dialRawWS(t *testing.T, url string) *websocket.Conn {
 	t.Helper()
 	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
 	if err != nil {
@@ -35,6 +36,40 @@ func dialWS(t *testing.T, url string) *websocket.Conn {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
+}
+
+// dialWS opens a WebSocket client connection to url and reads past the
+// snapshot the server sends on connect, so the next message is a broadcast.
+func dialWS(t *testing.T, url string) *websocket.Conn {
+	t.Helper()
+	conn := dialRawWS(t, url)
+	readRuns(t, conn)
+	conn.SetReadDeadline(time.Time{})
+	return conn
+}
+
+// A new client is sent the current runs as soon as it connects, so it misses
+// nothing between fetching a run and receiving broadcasts.
+func TestWebSocketSendsSnapshotOnConnect(t *testing.T) {
+	orders := newOrders()
+	orders["abc12"] = app.OrderRun{
+		OrderId:  "abc12",
+		Owner:    "Alice",
+		Location: "Taco Place",
+		MaxOrder: 5,
+		Orders:   []app.Order{{OrderId: "abc12", Owner: "Bob", Order: "Tacos"}},
+	}
+
+	conn := dialRawWS(t, startWSServer(t, app.NewConnectionPool(), orders, 0))
+
+	got := readRuns(t, conn)
+	run, ok := got["abc12"]
+	if !ok {
+		t.Fatalf("snapshot is missing the run: %+v", got)
+	}
+	if run.Location != "Taco Place" || len(run.Orders) != 1 {
+		t.Fatalf("unexpected run in snapshot: %+v", run)
+	}
 }
 
 // A WebSocket must outlive the HTTP server's read and write timeouts: they are
