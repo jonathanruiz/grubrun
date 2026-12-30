@@ -144,6 +144,27 @@ describe('OrderCollect', () => {
     expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
   })
 
+  it('shows the order code once the run has loaded', async () => {
+    stubFetch(makeRun())
+    renderCollect()
+    await openSocket()
+
+    expect(await screen.findByText(ORDER_ID)).toBeInTheDocument()
+  })
+
+  it('hides the order code when the run is full', async () => {
+    stubFetch(
+      makeRun({ max: 1, orders: [{ name: 'Bob', order: 'Burrito' }] })
+    )
+    renderCollect()
+    await openSocket()
+
+    expect(
+      await screen.findByText('Maximum number of orders reached for this run.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(ORDER_ID)).not.toBeInTheDocument()
+  })
+
   it('renders nothing until the run has loaded', () => {
     stubFetch(makeRun())
     const { container } = renderCollect()

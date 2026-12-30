@@ -165,6 +165,12 @@ const OrderCollect = () => {
         </h2>
       ) : (
         <>
+          <h2 className="text-2xl font-bold mb-0">
+            Order code:{" "}
+            <code className="text-gray-800 bg-gray-100 p-2 rounded-lg">
+              {orderId}
+            </code>
+          </h2>
           <h2 className="text-2xl font-bold">
             Place your order here for{" "}
             <span className="bg-blue-500 text-white p-2 rounded-lg">
@@ -231,22 +237,17 @@ const OrderCollect = () => {
             </tr>
           </thead>
           <tbody>
-            {
-              // @ts-expect-error - orderRun is not null
-              orderRun?.[orderId]?.orders?.map((order: Order) => (
-                <tr
-                  className="border-b-2 border-gray-200 py-2"
-                  key={order.name}
-                >
-                  <td className="w-1/2 text-gray-700 text-sm py-2">
-                    {order.name}
-                  </td>
-                  <td className="w-1/2 text-gray-700 text-sm py-2">
-                    {order.order}
-                  </td>
-                </tr>
-              ))
-            }
+            {// @ts-expect-error - orderRun is not null
+            orderRun?.[orderId]?.orders?.map((order: Order) => (
+              <tr className="border-b-2 border-gray-200 py-2" key={order.name}>
+                <td className="w-1/2 text-gray-700 text-sm py-2">
+                  {order.name}
+                </td>
+                <td className="w-1/2 text-gray-700 text-sm py-2">
+                  {order.order}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
