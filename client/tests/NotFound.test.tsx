@@ -14,4 +14,16 @@ describe('NotFound', () => {
     expect(screen.getByRole('heading', { name: /page not found/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /back to home/i })).toHaveAttribute('href', '/')
   })
+
+  it('shows a custom title and message when given', () => {
+    render(
+      <MemoryRouter>
+        <NotFound title="Order run not found" message="No run with that code." />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('heading', { name: /order run not found/i })).toBeInTheDocument()
+    expect(screen.getByText('No run with that code.')).toBeInTheDocument()
+    expect(screen.queryByText(/page not found/i)).not.toBeInTheDocument()
+  })
 })
