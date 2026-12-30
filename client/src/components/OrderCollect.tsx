@@ -165,6 +165,12 @@ const OrderCollect = () => {
         </h2>
       ) : (
         <>
+          <h2 className="text-2xl font-bold mb-0">
+            Order code:{" "}
+            <code className="text-gray-800 bg-gray-100 p-2 rounded-lg">
+              {orderId}
+            </code>
+          </h2>
           <h2 className="text-2xl font-bold">
             Place your order here for{" "}
             <span className="bg-blue-500 text-white p-2 rounded-lg">
@@ -172,12 +178,6 @@ const OrderCollect = () => {
               {orderRun?.[orderId]?.location}
             </span>
           </h2>
-          <p className="text-gray-500 text-sm mb-4">
-            Order code:{" "}
-            <code className="select-all font-mono font-bold text-gray-800 bg-gray-100 px-2 py-1 rounded">
-              {orderId}
-            </code>
-          </p>
           <form
             className="flex flex-col space-y-4"
             onSubmit={onSubmit}
