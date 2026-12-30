@@ -152,7 +152,7 @@ describe('OrderCollect', () => {
     expect(await screen.findByText(ORDER_ID)).toBeInTheDocument()
   })
 
-  it('still shows the order code when the run is full', async () => {
+  it('hides the order code when the run is full', async () => {
     stubFetch(
       makeRun({ max: 1, orders: [{ name: 'Bob', order: 'Burrito' }] })
     )
@@ -162,7 +162,7 @@ describe('OrderCollect', () => {
     expect(
       await screen.findByText('Maximum number of orders reached for this run.')
     ).toBeInTheDocument()
-    expect(screen.getByText(ORDER_ID)).toBeInTheDocument()
+    expect(screen.queryByText(ORDER_ID)).not.toBeInTheDocument()
   })
 
   it('renders nothing until the run has loaded', () => {
