@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/charmbracelet/log"
 )
@@ -45,6 +46,9 @@ func HandleCreateOrder(w http.ResponseWriter, r *http.Request, orders map[string
 	// A new run starts empty: orders only arrive over the WebSocket, where
 	// they are validated. The empty slice serializes as [] rather than null.
 	orderRun.Orders = []Order{}
+
+	orderRun.CreatedAt = Now().UTC()
+	orderRun.ExpiresAt = orderRun.CreatedAt.Add(time.Duration(orderRun.TTLMinutes) * time.Minute)
 
 	// Assign a unique order id and store the run. Generating the id under the
 	// lock and retrying on the rare chance of a collision keeps two concurrent
