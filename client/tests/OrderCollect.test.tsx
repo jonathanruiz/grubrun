@@ -43,6 +43,8 @@ function makeRun(overrides: Partial<OrderRunProps> = {}): OrderRunProps {
     location: 'Taco Place',
     max: 5,
     orders: [{ name: 'Bob', order: 'Burrito' }],
+    createdAt: new Date(Date.now() - 60_000).toISOString(),
+    expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
     ...overrides,
   }
 }

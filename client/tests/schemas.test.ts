@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LIMITS, OrderRunFormSchema, OrderFormSchema } from '../src/models/schemas'
+import { LIMITS, TTL_LIMITS, OrderRunFormSchema, OrderFormSchema } from '../src/models/schemas'
 
 describe('OrderRunFormSchema', () => {
   const valid = {
@@ -76,6 +76,36 @@ describe('OrderRunFormSchema limits (match the server)', () => {
     expect(issueFor({ ...valid, max: 100 }, 'max')).toBe('Enter a number from 1 to 99')
     expect(issueFor({ ...valid, max: 2.5 }, 'max')).toBe('Enter a whole number')
     expect(issueFor({ ...valid, max: NaN }, 'max')).toBe('Enter a number')
+  })
+})
+
+describe('OrderRunFormSchema ttlMinutes (match the server)', () => {
+  const valid = {
+    name: 'Alice',
+    email: 'alice@example.com',
+    location: 'Taco Place',
+    max: 5,
+  }
+  const ttlIssue = (ttlMinutes: unknown) => {
+    const result = OrderRunFormSchema.safeParse({ ...valid, ttlMinutes })
+    return result.success ? undefined : result.error.issues.find((i) => i.path[0] === 'ttlMinutes')?.message
+  }
+
+  it('may be left out, for the server to default', () => {
+    expect(OrderRunFormSchema.safeParse(valid).success).toBe(true)
+  })
+
+  it('accepts any whole number of minutes from 1 to 24 hours', () => {
+    for (const ttlMinutes of [TTL_LIMITS.min, 137, TTL_LIMITS.max]) {
+      expect(ttlIssue(ttlMinutes)).toBeUndefined()
+    }
+  })
+
+  it('rejects lengths outside the range and non-whole numbers', () => {
+    expect(ttlIssue(0)).toBe('Enter minutes from 1 to 1440 (24 hours)')
+    expect(ttlIssue(TTL_LIMITS.max + 1)).toBe('Enter minutes from 1 to 1440 (24 hours)')
+    expect(ttlIssue(1.5)).toBe('Enter a whole number of minutes')
+    expect(ttlIssue(NaN)).toBe('Enter a number of minutes')
   })
 })
 
