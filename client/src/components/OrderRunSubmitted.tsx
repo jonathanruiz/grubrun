@@ -1,8 +1,10 @@
 import { useLocation } from "react-router";
+import { formatCloseTime } from "../models/time";
 
 const OrderRunSubmitted = () => {
   const locationState = useLocation();
-  const { orderId, name, email, location, max } = locationState.state;
+  const { orderId, name, email, location, max, expiresAt } =
+    locationState.state;
 
   // Build the shareable link from the app's own origin so it reflects whatever
   // host/port the client is actually served on (dev, Docker, prod).
@@ -61,6 +63,16 @@ const OrderRunSubmitted = () => {
             </span>{" "}
             <span>{max}</span>
           </li>
+          {expiresAt && (
+            <li className="border-b-2 border-gray-200 py-2 flex justify-between items-center">
+              <span className="text-gray-500 uppercase font-bold tracking-wider">
+                Closes at:
+              </span>{" "}
+              <time dateTime={expiresAt}>
+                {formatCloseTime(new Date(expiresAt))}
+              </time>
+            </li>
+          )}
         </ul>
       </div>
     </div>
