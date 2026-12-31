@@ -89,13 +89,13 @@ broadcasts every run to every client, and drops the connection on an order
 for an unknown run). It can also simulate trouble: HTTP errors, dropped
 connections, and a restart that forgets every run.
 
-| File                  | Covers                                                         |
-| --------------------- | -------------------------------------------------------------- |
-| `config_test.go`      | Environment variables and defaults                             |
-| `api_test.go`         | The HTTP client: requests, errors, timeouts                    |
-| `api_ws_test.go`      | Live updates: filtering, sending, closing, dropped connections |
-| `tui_create_test.go`  | Menu and starting a run, driven through a virtual terminal     |
-| `tui_collect_test.go` | Joining, the run view, adding orders, full runs, reconnecting  |
+| File                  | Covers                                                                   |
+| --------------------- | ------------------------------------------------------------------------ |
+| `config_test.go`      | Environment variables and defaults                                       |
+| `api_test.go`         | The HTTP client: requests, errors, timeouts                              |
+| `api_ws_test.go`      | Live updates: filtering, sending, closing, dropped connections           |
+| `tui_create_test.go`  | Menu and starting a run, driven through a virtual terminal               |
+| `tui_collect_test.go` | Joining, the run view, adding orders, full and closed runs, reconnecting |
 
 ## Code layout
 
