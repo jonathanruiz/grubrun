@@ -4,6 +4,7 @@ import { useForm, SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   LIMITS,
+  TTL_LIMITS,
   OrderRunFormSchema,
   OrderRunFormProps,
 } from "../models/schemas";
@@ -21,6 +22,7 @@ const OrderRunForm = () => {
     formState: { errors },
   } = useForm<OrderRunFormProps>({
     resolver: zodResolver(OrderRunFormSchema),
+    defaultValues: { ttlMinutes: TTL_LIMITS.default },
   });
 
   const submitForm: SubmitHandler<OrderRunFormProps> = async (
@@ -121,6 +123,26 @@ const OrderRunForm = () => {
         {...register("max", { valueAsNumber: true })}
       />
       {errors.max && <p className="text-red-500">{errors.max.message}</p>}
+
+      <label
+        className="text-gray-500 text-sm uppercase font-bold tracking-wider"
+        htmlFor="ttlMinutes"
+      >
+        Open for (minutes)
+      </label>
+      <input
+        className="border p-2"
+        type="number"
+        placeholder="Enter minutes the run stays open"
+        {...register("ttlMinutes", { valueAsNumber: true })}
+      />
+      <p className="text-gray-500 text-sm">
+        How long people have to add their orders: {TTL_LIMITS.min} to{" "}
+        {TTL_LIMITS.max} minutes (up to 24 hours).
+      </p>
+      {errors.ttlMinutes && (
+        <p className="text-red-500">{errors.ttlMinutes.message}</p>
+      )}
 
       <button
         className="bg-blue-500 text-white self-start py-2 px-4 rounded"
