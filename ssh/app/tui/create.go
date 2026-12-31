@@ -19,6 +19,14 @@ import (
 // maxOrdersLimit caps how many orders one run can collect.
 const maxOrdersLimit = 99
 
+// How long, in minutes, a run can stay open. They match the server's limits
+// (server/app/validate.go); the form starts at the server's default.
+const (
+	minTTL     = 1
+	maxTTL     = 24 * 60
+	defaultTTL = 60
+)
+
 // createTimeout bounds the create request, on top of the session's context.
 const createTimeout = 15 * time.Second
 
@@ -30,17 +38,20 @@ type runForm struct {
 	email    string
 	location string
 	max      string
+	ttl      string // minutes
 }
 
 // orderRun converts the form values into the run to send to the server.
-// Validation has already passed, so max parses.
+// Validation has already passed, so max and ttl parse.
 func (v *runForm) orderRun() app.OrderRun {
 	maxOrders, _ := strconv.Atoi(strings.TrimSpace(v.max))
+	ttl, _ := strconv.Atoi(strings.TrimSpace(v.ttl))
 	return app.OrderRun{
-		Owner:    strings.TrimSpace(v.name),
-		Email:    strings.TrimSpace(v.email),
-		Location: strings.TrimSpace(v.location),
-		MaxOrder: maxOrders,
+		Owner:      strings.TrimSpace(v.name),
+		Email:      strings.TrimSpace(v.email),
+		Location:   strings.TrimSpace(v.location),
+		MaxOrder:   maxOrders,
+		TTLMinutes: ttl,
 	}
 }
 
@@ -71,7 +82,7 @@ type createScreen struct {
 }
 
 func newCreateScreen(sess *session) createScreen {
-	values := &runForm{name: sess.user}
+	values := &runForm{name: sess.user, ttl: strconv.Itoa(defaultTTL)}
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
@@ -99,6 +110,12 @@ func newCreateScreen(sess *session) createScreen {
 				Value(&values.max).
 				CharLimit(2).
 				Validate(validateMaxOrders),
+			huh.NewInput().
+				Title("Open for (minutes)").
+				Description(fmt.Sprintf("How long people have to add their orders (%d-%d, up to 24 hours).", minTTL, maxTTL)).
+				Value(&values.ttl).
+				CharLimit(4).
+				Validate(validateTTL),
 		),
 	).
 		WithTheme(formTheme(sess)).
@@ -246,7 +263,36 @@ func (c createScreen) summary() string {
 		line("Email", run.Email),
 		line("From", run.Location),
 		line("Max", strconv.Itoa(run.MaxOrder)),
+		line("Open for", formatTTL(run.TTLMinutes)),
 	}, "\n"))
+}
+
+// formatTTL describes a run length in minutes, e.g. "45 minutes", "1 hour"
+// or "1 hour 30 minutes".
+func formatTTL(minutes int) string {
+	plural := func(n int, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	h, m := minutes/60, minutes%60
+	switch {
+	case h == 0:
+		return plural(m, "minute")
+	case m == 0:
+		return plural(h, "hour")
+	}
+	return plural(h, "hour") + " " + plural(m, "minute")
+}
+
+// validateTTL accepts a whole number of minutes from minTTL to maxTTL.
+func validateTTL(s string) error {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < minTTL || n > maxTTL {
+		return fmt.Errorf("enter minutes from %d to %d", minTTL, maxTTL)
+	}
+	return nil
 }
 
 // validateRequired rejects blank input for the named field.

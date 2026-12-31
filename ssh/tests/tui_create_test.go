@@ -60,15 +60,25 @@ func press(tm *teatest.TestModel, code rune) {
 const fieldSettle = 150 * time.Millisecond
 
 // fillCreateForm opens the create screen from the menu and enters values
-// into the fields after Name, in order: email, location, max orders. Name is
-// prefilled with the SSH user and accepted as is. Pass fewer values to stop
-// at a field, e.g. to check its validation error.
+// into the fields after Name, in order: email, location, max orders, open for
+// (minutes). Name is prefilled with the SSH user and accepted as is. Open for
+// is prefilled with 60; given only the first three values, that default is
+// accepted, which submits the form. Pass fewer values to stop at a field,
+// e.g. to check its validation error.
 func fillCreateForm(t *testing.T, tm *teatest.TestModel, values ...string) {
 	t.Helper()
+	if len(values) == 3 {
+		values = append(values, "")
+	}
 	waitForText(t, tm, "Start a run", "Join a run")
 	tm.Type("1")
 	waitForText(t, tm, "Your name")
-	for _, value := range append([]string{"" /* keep "ada" */}, values...) {
+	for i, value := range append([]string{"" /* keep "ada" */}, values...) {
+		if i == 4 && value != "" {
+			// Clear the prefilled 60 before typing a new length.
+			press(tm, tea.KeyBackspace)
+			press(tm, tea.KeyBackspace)
+		}
 		tm.Type(value)
 		press(tm, tea.KeyEnter)
 		time.Sleep(fieldSettle)
@@ -130,6 +140,41 @@ func TestCreateRunSuccess(t *testing.T) {
 	waitForText(t, tm, "Hi ada")
 }
 
+func TestCreateRunDefaultsToOneHour(t *testing.T) {
+	fb := newFakeBackend(t)
+	tm := startTUI(t, fb.client(), tui.ShareLinks{})
+
+	fillCreateForm(t, tm, "ada@example.com", "Tacos", "5")
+	waitForText(t, tm, "Run created", "Open for", "1 hour")
+
+	run, err := fb.client().GetOrderRun(context.Background(), "RUN01")
+	if err != nil {
+		t.Fatalf("run was not created on the server: %v", err)
+	}
+	if run.TTLMinutes != 60 {
+		t.Fatalf("server got ttlMinutes %d, want 60", run.TTLMinutes)
+	}
+}
+
+func TestCreateRunChoosesHowLongItStaysOpen(t *testing.T) {
+	fb := newFakeBackend(t)
+	tm := startTUI(t, fb.client(), tui.ShareLinks{})
+
+	fillCreateForm(t, tm, "ada@example.com", "Tacos", "5", "1440")
+
+	waitForText(t, tm, "Run created", "24 hours")
+	run, err := fb.client().GetOrderRun(context.Background(), "RUN01")
+	if err != nil {
+		t.Fatalf("run was not created on the server: %v", err)
+	}
+	if run.TTLMinutes != 1440 {
+		t.Fatalf("server got ttlMinutes %d, want 1440", run.TTLMinutes)
+	}
+	if d := run.ExpiresAt.Sub(run.CreatedAt); d != 24*time.Hour {
+		t.Fatalf("run closes %v after it was created, want 24h", d)
+	}
+}
+
 func TestCreateRunShareHints(t *testing.T) {
 	fb := newFakeBackend(t)
 	tm := startTUI(t, fb.client(), tui.ShareLinks{
@@ -150,7 +195,7 @@ func TestCreateRunValidation(t *testing.T) {
 	// Each case fills fields up to and including the invalid one.
 	tests := []struct {
 		name      string
-		values    []string // email, location, max orders
+		values    []string // email, location, max orders, open for
 		wantError string
 	}{
 		{"bad email", []string{"not-an-email"}, "enter a valid email address"},
@@ -158,6 +203,9 @@ func TestCreateRunValidation(t *testing.T) {
 		{"blank location", []string{"ada@example.com", "   "}, "location is required"},
 		{"zero max", []string{"ada@example.com", "Tacos", "0"}, "enter a number from 1 to 99"},
 		{"non-number max", []string{"ada@example.com", "Tacos", "ab"}, "enter a number from 1 to 99"},
+		{"zero minutes", []string{"ada@example.com", "Tacos", "5", "0"}, "enter minutes from 1 to 1440"},
+		{"over 24 hours", []string{"ada@example.com", "Tacos", "5", "1441"}, "enter minutes from 1 to 1440"},
+		{"non-number minutes", []string{"ada@example.com", "Tacos", "5", "1h"}, "enter minutes from 1 to 1440"},
 	}
 
 	for _, tt := range tests {
