@@ -27,6 +27,9 @@ var TTLOptions = []int{15, 30, 45, 60, 90, 120}
 // ErrRunFull means a run already has as many orders as its max allows.
 var ErrRunFull = errors.New("run is full")
 
+// ErrRunClosed means a run's time to take orders has run out.
+var ErrRunClosed = errors.New("run is closed")
+
 // Validate trims the run's fields and checks them against the limits above.
 func (r *OrderRun) Validate() error {
 	r.Owner = strings.TrimSpace(r.Owner)

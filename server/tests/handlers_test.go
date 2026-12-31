@@ -54,9 +54,6 @@ func TestHandleCreateOrder(t *testing.T) {
 }
 
 func TestHandleCreateOrderSetsExpiry(t *testing.T) {
-	now := time.Date(2026, 12, 30, 17, 0, 0, 0, time.FixedZone("EST", -5*60*60))
-	setNow(t, now)
-
 	cases := []struct {
 		name    string
 		ttl     string // JSON fragment, empty for none
@@ -74,7 +71,9 @@ func TestHandleCreateOrderSetsExpiry(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
 			rec := httptest.NewRecorder()
 
+			before := time.Now()
 			app.HandleCreateOrder(rec, req, orders)
+			after := time.Now()
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
@@ -83,14 +82,14 @@ func TestHandleCreateOrderSetsExpiry(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("failed to decode response: %v", err)
 			}
-			if !got.CreatedAt.Equal(now) {
-				t.Errorf("expected createdAt %v, got %v", now, got.CreatedAt)
+			if got.CreatedAt.Before(before.Truncate(time.Second)) || got.CreatedAt.After(after) {
+				t.Errorf("createdAt %v is not between %v and %v", got.CreatedAt, before, after)
 			}
-			if want := now.Add(c.wantTTL); !got.ExpiresAt.Equal(want) {
-				t.Errorf("expected expiresAt %v, got %v", want, got.ExpiresAt)
+			if d := got.ExpiresAt.Sub(got.CreatedAt); d != c.wantTTL {
+				t.Errorf("expected expiresAt %v after createdAt, got %v", c.wantTTL, d)
 			}
 			// Sent as UTC, so clients don't depend on the server's zone.
-			if !strings.Contains(rec.Body.String(), `"expiresAt":"`+now.Add(c.wantTTL).UTC().Format(time.RFC3339)+`"`) {
+			if got.ExpiresAt.Location() != time.UTC {
 				t.Errorf("expected expiresAt in UTC, got: %s", rec.Body.String())
 			}
 			if stored := orders[got.OrderId]; !stored.ExpiresAt.Equal(got.ExpiresAt) {

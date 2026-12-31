@@ -158,6 +158,14 @@ func (pool *ConnectionPool) HandleConnections(w http.ResponseWriter, r *http.Req
 			return
 		}
 
+		// Clients hide the order form once a run closes, but their clock
+		// may be off, or the order may have been sent just before.
+		if orderRuns.IsClosed(time.Now()) {
+			ordersMu.Unlock()
+			log.Warn("rejected order", "run", order.OrderId, "err", ErrRunClosed)
+			continue
+		}
+
 		// Clients hide the order form once a run is full, but two people
 		// can still send the last order at the same moment. Checking under
 		// the lock lets exactly one of them in.

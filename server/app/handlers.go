@@ -47,7 +47,7 @@ func HandleCreateOrder(w http.ResponseWriter, r *http.Request, orders map[string
 	// they are validated. The empty slice serializes as [] rather than null.
 	orderRun.Orders = []Order{}
 
-	orderRun.CreatedAt = Now().UTC()
+	orderRun.CreatedAt = time.Now().UTC()
 	orderRun.ExpiresAt = orderRun.CreatedAt.Add(time.Duration(orderRun.TTLMinutes) * time.Minute)
 
 	// Assign a unique order id and store the run. Generating the id under the

@@ -76,7 +76,7 @@ func TestWebSocketSendsSnapshotOnConnect(t *testing.T) {
 // meant for HTTP requests, and a hijacked connection otherwise inherits them.
 func TestWebSocketOutlivesHTTPTimeouts(t *testing.T) {
 	orders := newOrders()
-	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}, ExpiresAt: inAnHour()}
 
 	url := startWSServer(t, app.NewConnectionPool(), orders, 200*time.Millisecond)
 	conn := dialWS(t, url)
@@ -110,7 +110,7 @@ func fastPool() *app.ConnectionPool {
 // A client that answers pings stays connected long past PongWait.
 func TestWebSocketKeepsLiveClientConnected(t *testing.T) {
 	orders := newOrders()
-	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}, ExpiresAt: inAnHour()}
 
 	url := startWSServer(t, fastPool(), orders, 0)
 	conn := dialWS(t, url)
@@ -175,7 +175,7 @@ func TestWebSocketDropsUnresponsiveClient(t *testing.T) {
 // keep receiving broadcasts.
 func TestWebSocketRejectsOversizedMessage(t *testing.T) {
 	orders := newOrders()
-	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}, ExpiresAt: inAnHour()}
 
 	url := startWSServer(t, app.NewConnectionPool(), orders, 0)
 	attacker := dialWS(t, url)
@@ -220,7 +220,7 @@ func readRuns(t *testing.T, conn *websocket.Conn) map[string]app.OrderRun {
 // An invalid order is dropped without closing the connection.
 func TestWebSocketDropsInvalidOrder(t *testing.T) {
 	orders := newOrders()
-	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}}
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}, ExpiresAt: inAnHour()}
 
 	conn := dialWS(t, startWSServer(t, app.NewConnectionPool(), orders, 0))
 
@@ -245,7 +245,7 @@ func TestWebSocketRejectsOrdersWhenRunIsFull(t *testing.T) {
 	const senders = 10
 
 	orders := newOrders()
-	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: max, Orders: []app.Order{}}
+	orders["abc12"] = app.OrderRun{OrderId: "abc12", Owner: "Alice", MaxOrder: max, Orders: []app.Order{}, ExpiresAt: inAnHour()}
 	url := startWSServer(t, app.NewConnectionPool(), orders, 0)
 
 	conns := make([]*websocket.Conn, senders)
@@ -271,6 +271,43 @@ func TestWebSocketRejectsOrdersWhenRunIsFull(t *testing.T) {
 	var extra map[string]app.OrderRun
 	if err := conns[0].ReadJSON(&extra); err == nil {
 		t.Fatalf("got a broadcast past the max: %d orders", len(extra["abc12"].Orders))
+	}
+}
+
+// Orders for a run whose time has run out are dropped without closing the
+// connection.
+func TestWebSocketRejectsOrdersWhenRunIsClosed(t *testing.T) {
+	orders := newOrders()
+	orders["shut1"] = app.OrderRun{OrderId: "shut1", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}, ExpiresAt: time.Now().Add(-time.Minute)}
+	orders["open1"] = app.OrderRun{OrderId: "open1", Owner: "Alice", MaxOrder: 5, Orders: []app.Order{}, ExpiresAt: inAnHour()}
+
+	conn := dialWS(t, startWSServer(t, app.NewConnectionPool(), orders, 0))
+
+	if err := conn.WriteJSON(app.Order{OrderId: "shut1", Owner: "Eve", Order: "Late tacos"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := conn.WriteJSON(app.Order{OrderId: "open1", Owner: "Bob", Order: "Tacos"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// The only broadcast is for Bob's order on the open run.
+	got := readRuns(t, conn)
+	if o := got["shut1"].Orders; len(o) != 0 {
+		t.Fatalf("expected no orders on the closed run, got %+v", o)
+	}
+	if o := got["open1"].Orders; len(o) != 1 || o[0].Owner != "Bob" {
+		t.Fatalf("expected Bob's order on the open run, got %+v", o)
+	}
+}
+
+func TestOrderRunIsClosed(t *testing.T) {
+	expires := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	run := app.OrderRun{ExpiresAt: expires}
+	if run.IsClosed(expires.Add(-time.Nanosecond)) {
+		t.Error("run closed before its expiry")
+	}
+	if !run.IsClosed(expires) {
+		t.Error("run still open at its expiry")
 	}
 }
 

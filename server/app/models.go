@@ -5,10 +5,6 @@ import (
 	"time"
 )
 
-// Now returns the current time. Tests replace it to move the clock without
-// sleeping.
-var Now = time.Now
-
 // ordersMu guards the shared orders map, which is accessed concurrently by
 // the HTTP handlers and every WebSocket goroutine.
 var ordersMu sync.RWMutex
@@ -23,6 +19,10 @@ type OrderRun struct {
 	TTLMinutes int       `json:"ttlMinutes,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	ExpiresAt  time.Time `json:"expiresAt"`
+}
+
+func (r OrderRun) IsClosed(now time.Time) bool {
+	return !now.Before(r.ExpiresAt)
 }
 
 type Order struct {
