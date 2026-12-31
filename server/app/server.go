@@ -4,6 +4,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"time"
@@ -49,6 +50,9 @@ func Run() {
 
 	// Stores the orders that have been created.
 	var orders = make(map[string]OrderRun)
+
+	// Delete runs once they have been closed for ExpiredRunGrace.
+	StartJanitor(context.Background(), orders, JanitorInterval, ExpiredRunGrace)
 
 	// Print a message to the console once the application starts
 	log.Info("HTTP server started on port 8000", "allowed_origins", originList)
