@@ -9,6 +9,8 @@ import {
   OrderFormSchema,
 } from "../models/schemas";
 import config from "../../config";
+import { useCountdown } from "../hooks/useCountdown";
+import { formatCloseTime, formatRemaining } from "../models/time";
 import NotFound from "./NotFound";
 
 const API_BASE_URL = config.api.baseUrl;
@@ -38,6 +40,10 @@ const OrderCollect = () => {
   const run = orderId ? orderRun?.[orderId] : undefined;
   // orders can be null for a run with no orders yet, so guard the access.
   const maxReached = !!run && (run.orders?.length ?? 0) >= run.max;
+  // The run stops taking orders at expiresAt; the server drops any sent
+  // after it, so the form goes away then too.
+  const { remainingMs, closed } = useCountdown(run?.expiresAt);
+  const closesAt = run?.expiresAt ? new Date(run.expiresAt) : undefined;
 
   useEffect(() => {
     // Set on cleanup so a fetch that settles after unmount, or after orderId
@@ -146,6 +152,12 @@ const OrderCollect = () => {
       return;
     }
 
+    // The run may have closed while the order was being typed.
+    if (closed) {
+      alert("This run is closed.");
+      return;
+    }
+
     if (wsRef.current) {
       wsRef.current.send(JSON.stringify(jsonData));
     }
@@ -164,7 +176,7 @@ const OrderCollect = () => {
     return (
       <NotFound
         title="Order run not found"
-        message={`There's no order run with the code ${orderId}. Check the link, or head back home to start or join one.`}
+        message={`There's no order run with the code ${orderId}. It may have closed and been removed, or the link may be wrong. Head back home to start or join one.`}
       />
     );
   }
@@ -182,6 +194,15 @@ const OrderCollect = () => {
         <h2 className="text-2xl font-bold">
           Maximum number of orders reached for this run.
         </h2>
+      ) : closed ? (
+        <>
+          <h2 className="text-2xl font-bold">This run is closed.</h2>
+          {closesAt && (
+            <p className="text-gray-500">
+              It stopped taking orders at {formatCloseTime(closesAt)}.
+            </p>
+          )}
+        </>
       ) : (
         <>
           <h2 className="text-2xl font-bold mb-0">
@@ -197,6 +218,16 @@ const OrderCollect = () => {
               {orderRun?.[orderId]?.location}
             </span>
           </h2>
+          {closesAt && remainingMs !== undefined && (
+            <p className="text-gray-700" role="timer">
+              Closes at{" "}
+              <time dateTime={run?.expiresAt} className="font-bold">
+                {formatCloseTime(closesAt)}
+              </time>{" "}
+              · <span className="font-bold">{formatRemaining(remainingMs)}</span>{" "}
+              left
+            </p>
+          )}
           <form
             className="flex flex-col space-y-4"
             onSubmit={onSubmit}

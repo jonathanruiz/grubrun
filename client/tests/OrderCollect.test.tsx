@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router'
 import OrderCollect from '../src/components/OrderCollect'
 import type { OrderRunProps } from '../src/models/schemas'
+import { formatCloseTime } from '../src/models/time'
 
 // Minimal fake WebSocket that records instances so a test can drive the
 // onopen/onmessage callbacks the component assigns, and assert on send().
@@ -246,6 +247,48 @@ describe('OrderCollect', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load/i)
     expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
+  })
+
+  it('shows when the run closes and how long is left', async () => {
+    const expiresAt = new Date(Date.now() + 90 * 60_000 + 30_000).toISOString()
+    stubFetch(makeRun({ expiresAt }))
+    renderCollect()
+    await openSocket()
+
+    const timer = await screen.findByRole('timer')
+    expect(timer).toHaveTextContent(`Closes at ${formatCloseTime(new Date(expiresAt))}`)
+    expect(timer).toHaveTextContent(/1:30:\d\d left/)
+    expect(screen.getByPlaceholderText('Enter your order here')).toBeInTheDocument()
+  })
+
+  it('shows the run as closed and hides the form once it has expired', async () => {
+    stubFetch(makeRun({ expiresAt: new Date(Date.now() - 60_000).toISOString() }))
+    renderCollect()
+    await openSocket()
+
+    expect(await screen.findByText('This run is closed.')).toBeInTheDocument()
+    expect(screen.getByText(/stopped taking orders at/)).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
+    // The orders collected so far are still shown.
+    expect(screen.getByText('Burrito')).toBeInTheDocument()
+  })
+
+  it('closes the form when the countdown runs out', async () => {
+    stubFetch(makeRun({ expiresAt: new Date(Date.now() + 1_500).toISOString() }))
+    renderCollect()
+    await openSocket()
+
+    expect(await screen.findByPlaceholderText('Enter your order here')).toBeInTheDocument()
+    expect(await screen.findByText('This run is closed.', {}, { timeout: 3_000 })).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Enter your order here')).not.toBeInTheDocument()
+  })
+
+  it('mentions that a missing run may have closed', async () => {
+    stubFetchStatus(404)
+    renderCollect()
+    await openSocket()
+
+    expect(await screen.findByText(/may have closed and been removed/)).toBeInTheDocument()
   })
 
   it('sends the order over the WebSocket on submit when under the max', async () => {
