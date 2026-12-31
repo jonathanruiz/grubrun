@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,11 +17,12 @@ const (
 	MaxOrderLength    = 200
 	MaxOrdersPerRun   = 99
 	DefaultTTLMinutes = 60
+	// MinTTLMinutes and MaxTTLMinutes bound how long a run can stay open.
+	// The cap keeps runs, which anyone can create, from living in memory
+	// indefinitely.
+	MinTTLMinutes = 1
+	MaxTTLMinutes = 24 * 60
 )
-
-// TTLOptions are the run lengths, in minutes, a run can be created with. The
-// clients offer the same choices.
-var TTLOptions = []int{15, 30, 45, 60, 90, 120}
 
 // ErrRunFull means a run already has as many orders as its max allows.
 var ErrRunFull = errors.New("run is full")
@@ -54,8 +54,8 @@ func (r *OrderRun) Validate() error {
 	if r.TTLMinutes == 0 {
 		r.TTLMinutes = DefaultTTLMinutes
 	}
-	if !slices.Contains(TTLOptions, r.TTLMinutes) {
-		return fmt.Errorf("ttlMinutes must be one of %v", TTLOptions)
+	if r.TTLMinutes < MinTTLMinutes || r.TTLMinutes > MaxTTLMinutes {
+		return fmt.Errorf("ttlMinutes must be from %d to %d", MinTTLMinutes, MaxTTLMinutes)
 	}
 	return nil
 }

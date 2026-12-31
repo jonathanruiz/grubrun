@@ -60,7 +60,7 @@ func TestHandleCreateOrderSetsExpiry(t *testing.T) {
 		wantTTL time.Duration
 	}{
 		{"default", "", app.DefaultTTLMinutes * time.Minute},
-		{"chosen", `,"ttlMinutes":15`, 15 * time.Minute},
+		{"chosen", `,"ttlMinutes":137`, 137 * time.Minute},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,7 +102,7 @@ func TestHandleCreateOrderSetsExpiry(t *testing.T) {
 func TestHandleCreateOrderRejectsInvalidTTL(t *testing.T) {
 	orders := newOrders()
 
-	body := `{"name":"Alice","email":"alice@example.com","location":"Taco Place","max":5,"ttlMinutes":7}`
+	body := `{"name":"Alice","email":"alice@example.com","location":"Taco Place","max":5,"ttlMinutes":1441}`
 	req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 
