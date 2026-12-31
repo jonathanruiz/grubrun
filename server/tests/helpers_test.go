@@ -1,6 +1,10 @@
 package tests
 
-import "grubrun/app"
+import (
+	"time"
+
+	"grubrun/app"
+)
 
 // newOrders returns a fresh orders map for a test so tests don't share state.
 func newOrders() map[string]app.OrderRun {
@@ -14,4 +18,9 @@ func keysOf(m map[string]app.OrderRun) []string {
 		keys = append(keys, k)
 	}
 	return keys
+}
+
+// inAnHour returns an expiry time that keeps a test run open for orders.
+func inAnHour() time.Time {
+	return time.Now().Add(time.Hour)
 }

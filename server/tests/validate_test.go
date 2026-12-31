@@ -33,6 +33,11 @@ func TestOrderRunValidate(t *testing.T) {
 		{"long location", func(r *app.OrderRun) { r.Location = strings.Repeat("x", app.MaxLocationLength+1) }, "location must be at most"},
 		{"max zero", func(r *app.OrderRun) { r.MaxOrder = 0 }, "max must be from 1"},
 		{"max too high", func(r *app.OrderRun) { r.MaxOrder = app.MaxOrdersPerRun + 1 }, "max must be from 1"},
+		{"ttl minimum", func(r *app.OrderRun) { r.TTLMinutes = app.MinTTLMinutes }, ""},
+		{"ttl any length", func(r *app.OrderRun) { r.TTLMinutes = 137 }, ""},
+		{"ttl maximum", func(r *app.OrderRun) { r.TTLMinutes = app.MaxTTLMinutes }, ""},
+		{"ttl too long", func(r *app.OrderRun) { r.TTLMinutes = app.MaxTTLMinutes + 1 }, "ttlMinutes must be from 1 to 1440"},
+		{"ttl negative", func(r *app.OrderRun) { r.TTLMinutes = -60 }, "ttlMinutes must be from 1 to 1440"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -59,6 +64,16 @@ func TestOrderRunValidateTrimsFields(t *testing.T) {
 	}
 	if run.Owner != "Ada" || run.Email != "ada@example.com" || run.Location != "Tacos" {
 		t.Fatalf("fields not trimmed: %+v", run)
+	}
+}
+
+func TestOrderRunValidateDefaultsTTL(t *testing.T) {
+	run := validRun()
+	if err := run.Validate(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if run.TTLMinutes != app.DefaultTTLMinutes {
+		t.Fatalf("expected TTL to default to %d, got %d", app.DefaultTTLMinutes, run.TTLMinutes)
 	}
 }
 

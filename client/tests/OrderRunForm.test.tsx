@@ -88,6 +88,7 @@ describe('OrderRunForm', () => {
       email: 'alice@example.com',
       location: 'Taco Place',
       max: 5,
+      ttlMinutes: 60,
     })
 
     // Navigates to the submitted page carrying the server response as state.
@@ -112,6 +113,50 @@ describe('OrderRunForm', () => {
     await user.click(screen.getByRole('button', { name: /submit/i }))
 
     expect(await screen.findByText('Enter a number from 1 to 99')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('sends the number of minutes the run stays open', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ orderId: 'ABC12' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillField(user, 'Enter your name here', 'Alice')
+    await fillField(user, 'Enter your email here', 'alice@example.com')
+    await fillField(user, 'Enter location here', 'Taco Place')
+    await fillField(user, 'Enter maximum order size', '5')
+    const ttl = screen.getByPlaceholderText('Enter minutes the run stays open')
+    expect(ttl).toHaveValue(60)
+    await user.clear(ttl)
+    await user.type(ttl, '1440')
+
+    await user.click(screen.getByRole('button', { name: /submit/i }))
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ ttlMinutes: 1440 })
+  })
+
+  it('shows an error and does not submit when the minutes are out of range', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+    renderForm()
+
+    await fillField(user, 'Enter your name here', 'Alice')
+    await fillField(user, 'Enter your email here', 'alice@example.com')
+    await fillField(user, 'Enter location here', 'Taco Place')
+    await fillField(user, 'Enter maximum order size', '5')
+    const ttl = screen.getByPlaceholderText('Enter minutes the run stays open')
+    await user.clear(ttl)
+    await user.type(ttl, '1441')
+
+    await user.click(screen.getByRole('button', { name: /submit/i }))
+
+    expect(await screen.findByText('Enter minutes from 1 to 1440 (24 hours)')).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

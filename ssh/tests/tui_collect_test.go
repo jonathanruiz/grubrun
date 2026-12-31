@@ -174,7 +174,7 @@ func TestCollectRunFills(t *testing.T) {
 	tm := startJoined(t, fb, run)
 
 	addOrder(tm, "Banh mi")
-	waitForText(t, tm, "✓ Order sent", "Maximum number of orders reached for this run.")
+	waitForText(t, tm, "✓ Order sent", "Ended", "Maximum number of orders reached for this run.")
 
 	// With the form gone, q leaves the run.
 	tm.Type("q")
@@ -190,7 +190,7 @@ func TestCollectJoinFullRun(t *testing.T) {
 	tm := startTUI(t, fb.client(), tui.ShareLinks{})
 
 	joinRun(t, tm, run.OrderId)
-	waitForText(t, tm, "● live", "1 of 1", "Maximum number of orders reached for this run.")
+	waitForText(t, tm, "● live", "1 of 1", "Ended", "Maximum number of orders reached for this run.")
 
 	// Going through the motions of adding an order sends nothing.
 	addOrder(tm, "extra")
@@ -223,7 +223,49 @@ func TestCollectRunGoneAfterServerRestart(t *testing.T) {
 	fb.deleteRun(run.OrderId)
 	fb.dropConnections()
 
-	waitForTextWithin(t, tm, 2*reconnectWait, "This run no longer exists", "r retry")
+	waitForTextWithin(t, tm, 2*reconnectWait, "This run has closed or no longer exists", "r retry")
+}
+
+func TestCollectShowsTimeLeft(t *testing.T) {
+	fb := newFakeBackend(t)
+	run := fb.addRun(app.OrderRun{Owner: "Cy", Location: "Pho", MaxOrder: 3, ExpiresAt: time.Now().Add(2*time.Hour + 30*time.Second)})
+	tm := startTUI(t, fb.client(), tui.ShareLinks{})
+
+	joinRun(t, tm, run.OrderId)
+	waitForText(t, tm, "● live", "Closes", "in 2h 00m", "Add your order")
+}
+
+func TestCollectRunClosesWhileOpen(t *testing.T) {
+	fb := newFakeBackend(t)
+	run := fb.addRun(app.OrderRun{Owner: "Cy", Location: "Pho", MaxOrder: 3, ExpiresAt: time.Now().Add(2 * time.Second)})
+	tm := startJoined(t, fb, run)
+
+	// The countdown reaches zero and the form goes away.
+	waitForTextWithin(t, tm, 4*time.Second, "This run is closed.", "Ended")
+
+	// Going through the motions of adding an order sends nothing.
+	addOrder(tm, "too late")
+	if got := fb.receivedOrders(); len(got) != 0 {
+		t.Fatalf("a closed run must not accept orders, server received %+v", got)
+	}
+
+	// With the form gone, q leaves the run.
+	tm.Type("q")
+	waitForText(t, tm, "Hi ada")
+}
+
+func TestCollectJoinClosedRun(t *testing.T) {
+	fb := newFakeBackend(t)
+	run := fb.addRun(app.OrderRun{Owner: "Cy", Location: "Pho", MaxOrder: 3, ExpiresAt: time.Now().Add(-time.Minute)})
+	tm := startTUI(t, fb.client(), tui.ShareLinks{})
+
+	joinRun(t, tm, run.OrderId)
+	waitForText(t, tm, "● live", "Ended", "This run is closed.")
+
+	addOrder(tm, "too late")
+	if got := fb.receivedOrders(); len(got) != 0 {
+		t.Fatalf("a closed run must not accept orders, server received %+v", got)
+	}
 }
 
 func TestCollectLeaveClosesConnection(t *testing.T) {

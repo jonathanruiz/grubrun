@@ -15,12 +15,20 @@ const (
 	MaxEmailLength    = 100
 	MaxLocationLength = 80
 	MaxOrderLength    = 200
-	// MaxOrdersPerRun is the highest "max orders" a run can ask for.
-	MaxOrdersPerRun = 99
+	MaxOrdersPerRun   = 99
+	DefaultTTLMinutes = 60
+	// MinTTLMinutes and MaxTTLMinutes bound how long a run can stay open.
+	// The cap keeps runs, which anyone can create, from living in memory
+	// indefinitely.
+	MinTTLMinutes = 1
+	MaxTTLMinutes = 24 * 60
 )
 
 // ErrRunFull means a run already has as many orders as its max allows.
 var ErrRunFull = errors.New("run is full")
+
+// ErrRunClosed means a run's time to take orders has run out.
+var ErrRunClosed = errors.New("run is closed")
 
 // Validate trims the run's fields and checks them against the limits above.
 func (r *OrderRun) Validate() error {
@@ -42,6 +50,12 @@ func (r *OrderRun) Validate() error {
 	}
 	if r.MaxOrder < 1 || r.MaxOrder > MaxOrdersPerRun {
 		return fmt.Errorf("max must be from 1 to %d", MaxOrdersPerRun)
+	}
+	if r.TTLMinutes == 0 {
+		r.TTLMinutes = DefaultTTLMinutes
+	}
+	if r.TTLMinutes < MinTTLMinutes || r.TTLMinutes > MaxTTLMinutes {
+		return fmt.Errorf("ttlMinutes must be from %d to %d", MinTTLMinutes, MaxTTLMinutes)
 	}
 	return nil
 }

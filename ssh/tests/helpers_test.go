@@ -83,6 +83,10 @@ func (fb *fakeBackend) addRunLocked(run app.OrderRun) app.OrderRun {
 	if run.Orders == nil {
 		run.Orders = []app.Order{}
 	}
+	// The real server always sets an expiry; default to an open run.
+	if run.ExpiresAt.IsZero() {
+		run.ExpiresAt = time.Now().Add(time.Hour)
+	}
 	fb.runs[run.OrderId] = run
 	return run
 }
@@ -144,6 +148,15 @@ func (fb *fakeBackend) appendOrder(runID string, order app.Order) {
 	fb.runs[runID] = run
 }
 
+// setExpiry changes when a run closes.
+func (fb *fakeBackend) setExpiry(runID string, expiresAt time.Time) {
+	fb.mu.Lock()
+	defer fb.mu.Unlock()
+	run := fb.runs[runID]
+	run.ExpiresAt = expiresAt
+	fb.runs[runID] = run
+}
+
 // deleteRun removes a run, as a server restart does: runs live in memory.
 func (fb *fakeBackend) deleteRun(runID string) {
 	fb.mu.Lock()
@@ -193,6 +206,12 @@ func (fb *fakeBackend) handleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Set the times the way the real server does.
+	if run.TTLMinutes == 0 {
+		run.TTLMinutes = 60
+	}
+	run.CreatedAt = time.Now().UTC()
+	run.ExpiresAt = run.CreatedAt.Add(time.Duration(run.TTLMinutes) * time.Minute)
 	created := fb.addRun(run)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(created)

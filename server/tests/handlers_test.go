@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"grubrun/app"
 )
@@ -49,6 +50,72 @@ func TestHandleCreateOrder(t *testing.T) {
 	}
 	if stored.Owner != "Alice" {
 		t.Errorf("stored owner mismatch: got %q", stored.Owner)
+	}
+}
+
+func TestHandleCreateOrderSetsExpiry(t *testing.T) {
+	cases := []struct {
+		name    string
+		ttl     string // JSON fragment, empty for none
+		wantTTL time.Duration
+	}{
+		{"default", "", app.DefaultTTLMinutes * time.Minute},
+		{"chosen", `,"ttlMinutes":137`, 137 * time.Minute},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			orders := newOrders()
+			// Times the client sends are ignored.
+			body := `{"name":"Alice","email":"alice@example.com","location":"Taco Place","max":5,` +
+				`"expiresAt":"2099-01-01T00:00:00Z"` + c.ttl + `}`
+			req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+
+			before := time.Now()
+			app.HandleCreateOrder(rec, req, orders)
+			after := time.Now()
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+			}
+			var got app.OrderRun
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("failed to decode response: %v", err)
+			}
+			if got.CreatedAt.Before(before.Truncate(time.Second)) || got.CreatedAt.After(after) {
+				t.Errorf("createdAt %v is not between %v and %v", got.CreatedAt, before, after)
+			}
+			if d := got.ExpiresAt.Sub(got.CreatedAt); d != c.wantTTL {
+				t.Errorf("expected expiresAt %v after createdAt, got %v", c.wantTTL, d)
+			}
+			// Sent as UTC, so clients don't depend on the server's zone.
+			if got.ExpiresAt.Location() != time.UTC {
+				t.Errorf("expected expiresAt in UTC, got: %s", rec.Body.String())
+			}
+			if stored := orders[got.OrderId]; !stored.ExpiresAt.Equal(got.ExpiresAt) {
+				t.Errorf("stored expiresAt %v, want %v", stored.ExpiresAt, got.ExpiresAt)
+			}
+		})
+	}
+}
+
+func TestHandleCreateOrderRejectsInvalidTTL(t *testing.T) {
+	orders := newOrders()
+
+	body := `{"name":"Alice","email":"alice@example.com","location":"Taco Place","max":5,"ttlMinutes":1441}`
+	req := httptest.NewRequest(http.MethodPost, "/api/createOrder", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	app.HandleCreateOrder(rec, req, orders)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "ttlMinutes") {
+		t.Errorf("expected the error to name the field, got %q", rec.Body.String())
+	}
+	if len(orders) != 0 {
+		t.Errorf("expected no orders to be created, got %d", len(orders))
 	}
 }
 

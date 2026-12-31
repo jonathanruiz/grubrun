@@ -235,6 +235,7 @@ func (s *Subscription) readLoop() {
 func sameRun(a, b OrderRun) bool {
 	return a.OrderId == b.OrderId && a.Owner == b.Owner && a.Email == b.Email &&
 		a.Location == b.Location && a.MaxOrder == b.MaxOrder &&
+		a.ExpiresAt.Equal(b.ExpiresAt) &&
 		slices.Equal(a.Orders, b.Orders)
 }
 
