@@ -38,6 +38,31 @@ func TestCreateOrderRun(t *testing.T) {
 	}
 }
 
+func TestCreateOrderRunReturnsExpiry(t *testing.T) {
+	fb := newFakeBackend(t)
+
+	created, err := fb.client().CreateOrderRun(context.Background(), app.OrderRun{
+		Owner: "Ada", Email: "ada@example.com", Location: "Taqueria", MaxOrder: 5, TTLMinutes: 15,
+	})
+	if err != nil {
+		t.Fatalf("CreateOrderRun() error = %v", err)
+	}
+	if d := created.ExpiresAt.Sub(created.CreatedAt); d != 15*time.Minute {
+		t.Fatalf("expiresAt is %v after createdAt, want 15m", d)
+	}
+}
+
+func TestOrderRunIsClosed(t *testing.T) {
+	expires := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	run := app.OrderRun{ExpiresAt: expires}
+	if run.IsClosed(expires.Add(-time.Nanosecond)) {
+		t.Error("run closed before its expiry")
+	}
+	if !run.IsClosed(expires) {
+		t.Error("run still open at its expiry")
+	}
+}
+
 func TestCreateOrderRunSendsServerJSON(t *testing.T) {
 	// Capture the raw request to check the wire format matches what
 	// server/app/models.go decodes.
@@ -52,7 +77,7 @@ func TestCreateOrderRunSendsServerJSON(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	_, err := app.NewClient(srv.URL).CreateOrderRun(context.Background(), app.OrderRun{
-		Owner: "Ada", Email: "ada@example.com", Location: "Taqueria", MaxOrder: 5,
+		Owner: "Ada", Email: "ada@example.com", Location: "Taqueria", MaxOrder: 5, TTLMinutes: 30,
 	})
 	if err != nil {
 		t.Fatalf("CreateOrderRun() error = %v", err)
@@ -64,10 +89,16 @@ func TestCreateOrderRunSendsServerJSON(t *testing.T) {
 	if gotContentType != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", gotContentType)
 	}
-	want := map[string]any{"name": "Ada", "email": "ada@example.com", "location": "Taqueria", "max": float64(5)}
+	want := map[string]any{"name": "Ada", "email": "ada@example.com", "location": "Taqueria", "max": float64(5), "ttlMinutes": float64(30)}
 	for k, v := range want {
 		if gotBody[k] != v {
 			t.Errorf("body[%q] = %v, want %v (body: %v)", k, gotBody[k], v, gotBody)
+		}
+	}
+	// The server sets the times; a create request doesn't send zero ones.
+	for _, k := range []string{"createdAt", "expiresAt"} {
+		if _, ok := gotBody[k]; ok {
+			t.Errorf("body has %q, want it left out (body: %v)", k, gotBody)
 		}
 	}
 }

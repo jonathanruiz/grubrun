@@ -113,6 +113,22 @@ func TestSubscribeDropsUnchangedBroadcasts(t *testing.T) {
 	}
 }
 
+// A change to when the run closes is a change worth delivering.
+func TestSubscribeDeliversExpiryChange(t *testing.T) {
+	fb := newFakeBackend(t)
+	run := fb.addRun(app.OrderRun{Owner: "Ada", ExpiresAt: time.Now().Add(time.Hour)})
+	sub := subscribe(t, context.Background(), fb.client(), run.OrderId)
+	fb.waitForConns(t, 1)
+	recvUpdate(t, sub)
+
+	later := run.ExpiresAt.Add(30 * time.Minute)
+	fb.setExpiry(run.OrderId, later)
+	fb.broadcast()
+	if got := recvUpdate(t, sub); !got.ExpiresAt.Equal(later) {
+		t.Fatalf("expiresAt = %v, want %v", got.ExpiresAt, later)
+	}
+}
+
 // The server sends every run on connect, so a subscriber sees its run's
 // current state without waiting for a change.
 func TestSubscribeReceivesSnapshotOnConnect(t *testing.T) {
