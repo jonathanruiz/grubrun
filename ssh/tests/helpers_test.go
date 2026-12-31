@@ -83,6 +83,10 @@ func (fb *fakeBackend) addRunLocked(run app.OrderRun) app.OrderRun {
 	if run.Orders == nil {
 		run.Orders = []app.Order{}
 	}
+	// The real server always sets an expiry; default to an open run.
+	if run.ExpiresAt.IsZero() {
+		run.ExpiresAt = time.Now().Add(time.Hour)
+	}
 	fb.runs[run.OrderId] = run
 	return run
 }

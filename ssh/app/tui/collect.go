@@ -26,9 +26,12 @@ const (
 	reconnectMaxDelay = 10 * time.Second
 )
 
-// errRunGone means a run that was open no longer exists, which happens when
-// the server restarts: it keeps runs in memory.
-var errRunGone = errors.New("run no longer exists")
+// errRunGone means a run that was open no longer exists. The server deletes
+// runs an hour after they close, and forgets every run when it restarts.
+var errRunGone = errors.New("run has closed or no longer exists")
+
+// clockTick is how often the collect screen updates its countdown.
+const clockTick = time.Second
 
 // collectToken identifies one collect screen, so delayed messages like a
 // reconnect timer can't act on a later screen for the same run. It has a
@@ -39,6 +42,13 @@ type collectToken struct{ _ byte }
 type subscribeFailedMsg struct {
 	token *collectToken
 	err   error
+}
+
+// clockTickMsg moves the collect screen's clock forward, to count down to
+// the run closing.
+type clockTickMsg struct {
+	token *collectToken
+	now   time.Time
 }
 
 // reconnectMsg says it's time to try the live connection again.
@@ -105,6 +115,9 @@ type collectScreen struct {
 	phase collectPhase
 	run   app.OrderRun
 	err   error
+	// now is the screen's clock, moved on by clockTickMsg. Keeping it in
+	// the model means View and Update agree on whether the run is closed.
+	now time.Time
 
 	// ctx lives as long as the screen; cancel ends the subscription.
 	ctx          context.Context
@@ -128,7 +141,7 @@ func newCollectScreen(sess *session, runID string) collectScreen {
 	entry := &orderEntry{name: sess.user}
 	return collectScreen{
 		sess: sess, runID: runID, ctx: ctx, cancel: cancel, token: &collectToken{},
-		entry: entry, form: newOrderForm(sess, entry),
+		entry: entry, form: newOrderForm(sess, entry), now: time.Now(),
 	}
 }
 
@@ -177,7 +190,19 @@ func (c collectScreen) Close() {
 }
 
 func (c collectScreen) Init() tea.Cmd {
-	return tea.Batch(c.connect(), c.form.Init())
+	return tea.Batch(c.connect(), c.form.Init(), c.tick())
+}
+
+// tick returns a command that moves the screen's clock on after clockTick.
+func (c collectScreen) tick() tea.Cmd {
+	token := c.token
+	return tea.Tick(clockTick, func(now time.Time) tea.Msg { return clockTickMsg{token: token, now: now} })
+}
+
+// takingOrders reports whether the run is shown and still accepts orders:
+// it isn't full, and it hasn't closed.
+func (c collectScreen) takingOrders() bool {
+	return c.phase == collectReady && !c.run.IsFull() && !c.run.IsClosed(c.now)
 }
 
 // connect returns a command that opens the live connection. The run is
@@ -257,6 +282,13 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		c.phase, c.err = collectFailed, msg.err
 
+	case clockTickMsg:
+		if msg.token != c.token || c.ctx.Err() != nil {
+			return c, nil // a screen that's gone stops ticking
+		}
+		c.now = msg.now
+		return c, c.tick()
+
 	case reconnectMsg:
 		if msg.token != c.token || c.ctx.Err() != nil {
 			return c, nil
@@ -315,7 +347,7 @@ func (c collectScreen) Update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 
 	case tea.KeyPressMsg:
-		if c.phase == collectReady && !c.run.IsFull() {
+		if c.takingOrders() {
 			// Every key goes to the form, so q can be typed into an order.
 			if !c.sending {
 				c.sent = false
@@ -355,9 +387,9 @@ func (c collectScreen) updateForm(msg tea.Msg) (screen, tea.Cmd) {
 	case huh.StateAborted:
 		return c, navigate(screenMenu)
 	case huh.StateCompleted:
-		// The run may have filled up while this order was being typed. The
-		// server doesn't enforce the limit, so the client must.
-		if c.run.IsFull() {
+		// The run may have filled up or closed while this order was being
+		// typed. The server would drop the order, so don't send it.
+		if !c.takingOrders() {
 			return c, nil
 		}
 		if !c.live {
@@ -405,12 +437,15 @@ func (c collectScreen) View() string {
 }
 
 // addOrderView is the section under the orders: the add-order form, or a
-// note that the run is full.
+// note that the run is full or closed.
 func (c collectScreen) addOrderView() string {
 	st := c.sess.styles
-	if c.run.IsFull() {
+	if !c.takingOrders() {
 		// Same wording as the web client's OrderCollect page.
-		note := st.Accent.Render("Maximum number of orders reached for this run.")
+		note := st.Accent.Render("This run is closed.")
+		if c.run.IsFull() {
+			note = st.Accent.Render("Maximum number of orders reached for this run.")
+		}
 		if c.sent {
 			note = st.Success.Render("✓ Order sent") + "\n" + note
 		}
@@ -455,7 +490,33 @@ func (c collectScreen) details() string {
 		line("From", c.run.Location),
 		line("Contact", c.run.Email),
 		line("Orders", fmt.Sprintf("%d of %d", len(c.run.Orders), c.run.MaxOrder)),
+		line("Closes", c.closesIn()),
 	}, "\n"))
+}
+
+// closesIn says how long the run has left, e.g. "in 1h 05m" or "in 42s". It
+// is relative because an SSH session doesn't tell the server the user's
+// timezone, so a clock time could be in the wrong zone.
+func (c collectScreen) closesIn() string {
+	left := c.run.ExpiresAt.Sub(c.now)
+	if left <= 0 {
+		return "closed"
+	}
+	return "in " + formatRemaining(left)
+}
+
+// formatRemaining renders d, rounded down to the second, as "1h 05m",
+// "12m 04s" or "42s".
+func formatRemaining(d time.Duration) string {
+	d = d.Truncate(time.Second)
+	h, m, sec := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh %02dm", h, m)
+	case m > 0:
+		return fmt.Sprintf("%dm %02ds", m, sec)
+	}
+	return fmt.Sprintf("%ds", sec)
 }
 
 // ordersTable renders the orders collected so far.
