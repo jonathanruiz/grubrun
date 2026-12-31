@@ -494,13 +494,11 @@ func (c collectScreen) details() string {
 	}, "\n"))
 }
 
-// closesIn says how long the run has left, e.g. "in 1h 05m" or "in 42s". It
-// is relative because an SSH session doesn't tell the server the user's
-// timezone, so a clock time could be in the wrong zone.
+// closesIn says how long the run has left or "Ended" once it has filled up or its time has run out:
 func (c collectScreen) closesIn() string {
 	left := c.run.ExpiresAt.Sub(c.now)
-	if left <= 0 {
-		return "closed"
+	if c.run.IsFull() || left <= 0 {
+		return "Ended"
 	}
 	return "in " + formatRemaining(left)
 }

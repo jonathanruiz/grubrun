@@ -174,7 +174,7 @@ func TestCollectRunFills(t *testing.T) {
 	tm := startJoined(t, fb, run)
 
 	addOrder(tm, "Banh mi")
-	waitForText(t, tm, "✓ Order sent", "Maximum number of orders reached for this run.")
+	waitForText(t, tm, "✓ Order sent", "Ended", "Maximum number of orders reached for this run.")
 
 	// With the form gone, q leaves the run.
 	tm.Type("q")
@@ -190,7 +190,7 @@ func TestCollectJoinFullRun(t *testing.T) {
 	tm := startTUI(t, fb.client(), tui.ShareLinks{})
 
 	joinRun(t, tm, run.OrderId)
-	waitForText(t, tm, "● live", "1 of 1", "Maximum number of orders reached for this run.")
+	waitForText(t, tm, "● live", "1 of 1", "Ended", "Maximum number of orders reached for this run.")
 
 	// Going through the motions of adding an order sends nothing.
 	addOrder(tm, "extra")
@@ -241,7 +241,7 @@ func TestCollectRunClosesWhileOpen(t *testing.T) {
 	tm := startJoined(t, fb, run)
 
 	// The countdown reaches zero and the form goes away.
-	waitForTextWithin(t, tm, 4*time.Second, "This run is closed.", "closed")
+	waitForTextWithin(t, tm, 4*time.Second, "This run is closed.", "Ended")
 
 	// Going through the motions of adding an order sends nothing.
 	addOrder(tm, "too late")
@@ -260,7 +260,7 @@ func TestCollectJoinClosedRun(t *testing.T) {
 	tm := startTUI(t, fb.client(), tui.ShareLinks{})
 
 	joinRun(t, tm, run.OrderId)
-	waitForText(t, tm, "● live", "closed", "This run is closed.")
+	waitForText(t, tm, "● live", "Ended", "This run is closed.")
 
 	addOrder(tm, "too late")
 	if got := fb.receivedOrders(); len(got) != 0 {
